@@ -1,118 +1,171 @@
-# 도로 차량 카운터 (라즈베리파이 4)
+# EdgeWatch — 라즈베리파이 한 대로 도는 도로 교통량 계수기
 
-카메라·영상에서 차량을 감지(YOLO11n)하고 추적(BYTETrack)해서, 도로 위 카운트 선을 지나는 차를
-방향별로 세고 속도·차종·색을 기록하는 웹 프로그램입니다. 브라우저에서 보정·구역·선을 설정합니다.
+> GPU 없는 **Raspberry Pi 4** 에서 영상 속 차량을 실시간으로 감지·추적해, 카운트 선을 지나는 차를
+> **방향별로 세고 속도·차종·색·정차 여부**를 기록하는 엣지 AI 웹 애플리케이션입니다.
+> 모델과 규칙을 묶은 **팩(pack)** 만 바꾸면 같은 엔진이 구역 감시·홍수 감시 같은 다른 용도로도 동작합니다.
 
-## 폴더 구조
+<p align="center">
+  <img src="docs/images/demo.gif" width="720" alt="동작 화면: 차량 추적, 방향별 카운트, 속도 표시">
+</p>
 
-```
-app.py              실행 진입점 (서버 시작)
-paths.py            프로젝트 경로 (BASE, models/)
+<sub>화면 속 차량 번호판은 검게 가렸고, 사람은 멀리 있는 장면만 골라 흐리게 처리했습니다.</sub>
 
-engine/             기술 엔진 — 영상 → 차 위치. "무엇을 세는지"는 모름
-  pipeline.py         YOLO 감지 + ByteTrack 추적(+사이 프레임 예측) → 팩이 정한 분석기로 전달
-  packs.py            용도 모듈(팩) 읽기 — 모델·클래스·분석기·경보 규칙 묶음
-  tracker_patch.py    ByteTrack 보정 (원래 검출 박스 보관)
-  models.py           모델·추적기 목록, NCNN 스레드 설정
-  sources.py          영상 파일·USB 카메라·CCTV 열기
-  its_cctv.py         국가교통정보센터 실시간 CCTV
-  render.py           디버그 화면 그리기, 렌더 스레드
-  filters.py          1€ 필터
-  preprocess.py       추론 전처리 (화이트밸런스, 콘트라스트, CLAHE, 선명화) — 설정 infer_filter
+---
 
-core/               비즈니스 로직 — 차를 세는 규칙
-  analyzer.py         카운트 선 통과, 속도, 구역, 방향, 차종 투표, 상태(주행·정차·주차)  — 분석기 line_count
-  zone_alert.py       구역 진입·경보 (물체가 구역에 몇 초 넘게 있으면 경보)            — 분석기 zone_alert
-  vehicles.py         차종 정의
-  vehicle_color.py    차 색 판정
-  autocalib.py        자동 보정 (차선·도로 폭)
-  scoring.py          정답과 비교해 F1 채점
+## 한눈에 보기
 
-storage/            저장
-  config.py           설정 파일 (원자적 저장, .bak 복구, 영상별 보정 프로필)
-  count_store.py      누적 카운트 DB (data/counts.db)
-
-runtime/            실행 관리 — 스레드와 공유 객체
-  context.py          서버 전체 공유 객체 (state, store, health …)
-  worker.py           처리 스레드 (소스 열기 → 프레임 처리 → 결과 반영, 오류 시 재시작)
-  state.py            웹·처리 스레드 공유 상태
-  watchdog.py         멈춤 감시, 5분마다 상태 로그
-  health.py           처리 상태 기록, log()
-  sysmon.py           CPU·메모리·온도·스로틀
-  autocal_buffer.py   자동 보정 재료 수집
-
-web/                웹
-  server.py           Flask API·스트림
-  static/             화면 (index.html, camera.js)
-
-packs/              용도 모듈 — 팩 하나 = pack.yaml (+ 직접 만든 분석기). 자세한 건 packs/README.md
-  traffic/            교통량 계수 (기본)
-  person_zone/        구역 감시 (사람) — 같은 모델로 용도만 바꾼 예시
-  flood/              홍수 감시 틀 — 파인튜닝한 모델을 넣으면 동작
-tools/              개발 도구 (직접 실행)
-scripts/            셸 스크립트 (run_gui.sh — systemd 서비스가 씀)
-trackers/           추적기 설정 (yaml)
-models/             감지 모델 (NCNN 폴더, .pt)
-data/  results/  logs/  backup/  archive/   데이터·평가 결과·로그·백업·옛 시험 코드
-```
-
-**의존 방향**: `web`·`runtime` → `core`·`engine`·`storage`. `core`·`engine`·`storage` 는 `web`·`runtime` 을 모릅니다.
-(예외: `engine/pipeline.py` 가 팩(`engine/packs.py`)이 정한 분석기(`core/…`)를 만들어 프레임마다 넘겨 줌)
-
-## 이름 규칙
-
-| 대상 | 규칙 | 예 |
-|---|---|---|
-| 폴더 | 역할(계층) 이름 | `engine/`, `core/`, `storage/` |
-| 모듈 파일 | 다루는 대상, 소문자 명사 `snake_case` | `pipeline.py`, `count_store.py` |
-| 실행 진입점 | 루트에 `app.py` 하나 | |
-| 도구 (`tools/`) | `동사_대상.py` | `eval_counts.py`, `compare_gt.py`, `export_model.py` |
-| 셸 스크립트 (`scripts/`) | `동사_대상.sh` | `run_gui.sh` |
-| 모델 폴더 | `yolo11n_<높이>x<너비>_ncnn_model` | `yolo11n_192x320_ncnn_model` |
-| 정답 / 평가 결과 | `results/<영상>_gt.csv` / `results/<영상>_events_<설명>.csv` | `sample_gt.csv` |
-| 백업 | `backup/<원래 이름>.before_<작업>.<확장자>` | `count_gui.before_persist.py` |
-
-## 설치
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python tools/export_model.py     # 모델 다운로드(처음 한 번) + 변환 → models/yolo11n_192x320_ncnn_model/
-git config core.hooksPath .githooks        # 커밋 전 비밀·개인정보 검사 켜기 (저장소를 받은 뒤 한 번)
-```
-
-국가교통정보센터 CCTV 를 쓰려면 [오픈API](https://www.its.go.kr/opendata/)에서 인증키를 직접 발급받아
-`its_key.txt` 에 한 줄로 넣습니다 (`chmod 600 its_key.txt`). 키는 서버 안에서만 쓰고 브라우저·로그로 내보내지 않습니다.
-
-## 저장소에 올리지 않는 것
-
-`.gitignore` 로 막고, `.githooks/pre-commit` 이 커밋할 때마다 한 번 더 검사합니다.
-
-| 대상 | 이유 |
+| | |
 |---|---|
-| `its_key.txt` | 인증키 |
-| `gui_config.json` | 장치별 설정 (CCTV 이름·보정값). 없으면 기본값으로 시작 |
-| `data/`, `logs/` | 누적 카운트 DB, 로그 |
-| `models/`, 영상, 이미지 | 용량·저작권·촬영 장소. 모델은 `tools/export_model.py` 로 다시 만듦 |
+| **하드웨어** | Raspberry Pi 4 (Cortex-A72 4코어, GPU·NPU 없음) |
+| **모델** | YOLO11n → NCNN 변환, 입력 192×320 |
+| **추적** | ByteTrack (원래 감지 박스를 보관하도록 보정) + 1€ 필터 |
+| **정확도** | 정답 46대 영상에서 **F1 96.6 %** (주간 98.4 % / 야간 92.9 %) |
+| **속도** | 추론 약 70–80 ms, 초당 약 7.5회 감지, 화면 출력 약 15 fps |
+| **웹** | Flask + 순수 JS — 브라우저에서 보정점·구역·카운트 선을 직접 그림 |
+| **입력** | 영상 파일 · USB 카메라 · 국가교통정보센터 실시간 CCTV (HLS) |
 
-검사 항목:
-- 커밋 작성자 이메일이 GitHub noreply 주소인지
-- 인증키 값, 개인키, URL 에 박힌 키, 이메일 주소, 내부망 IP
-- 5 MB 넘는 파일
+## 주요 기능
 
-## 실행
+- **방향별 차량 계수** — 카운트 게이트를 지나는 순간 접근/이탈로 기록, SQLite 에 누적 (재시작해도 유지)
+- **속도 측정** — 4점 보정(호모그래피)으로 화면 픽셀을 도로 위 미터로 바꿔 km/h 계산
+- **차종·색 판별** — 프레임마다 흔들리는 분류 결과를 트랙 단위 투표로 안정화
+- **주행 / 서행 / 정차 / 주차 상태** — 도로교통법 제2조 정의(정차 5분 이하, 주차 5분 초과)를 그대로 적용
+- **자동 보정** — 지나간 차들의 궤적으로 차선 방향·도로 폭을 추정해 보정값 제안
+- **실시간 CCTV** — 국가교통정보센터 오픈API 연동, 호출 한도를 아끼는 캐시·백오프 내장
+- **조립식 팩** — `packs/<이름>/pack.yaml` 하나로 모델·클래스·분석기·경보 규칙 교체 (실행 중 전환)
+- **영상 전처리** — 화이트밸런스·대비 자동 보정 (조명 변화 대응)
+- **장시간 운영** — systemd 서비스, 멈춤 감시(watchdog), 설정 원자적 저장, 오류 시 자동 재시작
 
-```bash
-systemctl --user restart traffic-gui      # 서비스 (자동 시작·재시작)
-.venv/bin/python app.py                   # 직접 실행 (서비스를 멈춘 뒤)
+<table>
+<tr>
+<td width="62%"><img src="docs/images/overlay.jpg" alt="디버그 화면"></td>
+<td><img src="docs/images/model_input.png" alt="모델 입력 화면"></td>
+</tr>
+<tr>
+<td><b>디버그 화면</b> — 노란 사다리꼴이 보정된 도로 구역(미터 눈금), 가로선 A·B 가 카운트 게이트. 박스마다 트랙 ID·색·방향·속도와 지나온 궤적</td>
+<td><b>모델이 실제로 보는 입력</b> — 도로 구역만 잘라 320×192 로 줄인 이미지. 작은 입력으로도 먼 차를 잡는 비결</td>
+</tr>
+</table>
+
+## 구조
+
+```mermaid
+flowchart LR
+    SRC["영상 소스<br/>파일 · USB 카메라 · ITS CCTV"] --> W
+
+    subgraph runtime["runtime — 처리 스레드"]
+        W["worker<br/>프레임 루프 · 오류 시 재시작"]
+    end
+
+    subgraph engine["engine — 영상 → 물체 위치"]
+        PP["preprocess<br/>WB · 대비"] --> DET["YOLO11n NCNN<br/>도로 구역 crop 추론"]
+        DET --> TRK["ByteTrack<br/>+ 사이 프레임 예측"]
+    end
+
+    subgraph pack["pack.yaml — 용도"]
+        AN["분석기<br/>line_count / zone_alert / 직접 작성"]
+    end
+
+    W --> PP
+    TRK --> AN
+    AN --> DB[("SQLite WAL<br/>누적 카운트")]
+    AN --> WEB["Flask<br/>API · MJPEG"]
+    WEB --> UI["브라우저 GUI<br/>보정 · 구역 · 통계"]
 ```
 
-## 평가
+계층은 한 방향으로만 의존합니다: `web`·`runtime` → `core`·`engine`·`storage`.
+`engine` 은 "무엇을 세는지" 모르고, 세는 규칙은 `core` 의 분석기가, 어떤 분석기를 쓸지는 팩이 정합니다.
+폴더별 설명·이름 규칙·평가 방법은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 에 있습니다.
+
+## 기술적 선택과 이유
+
+CPU 하나로 "놓치지 않고, 두 번 세지 않는" 계수를 하기 위해 고민한 부분입니다.
+
+### 1. 작은 모델을 크게 쓰기 — 도로 구역 crop 추론
+1280×720 전체를 320 폭으로 줄이면 먼 차는 몇 픽셀밖에 남지 않습니다. 보정한 도로 구역(+여백)만 잘라서
+추론하면 같은 192×320 입력에 차가 훨씬 크게 들어갑니다. 입력을 키우는 대신 **보지 않아도 되는 곳을 버려서**
+속도와 정확도를 같이 얻었습니다.
+
+### 2. 매 프레임 감지하지 않기
+감지는 2프레임에 한 번만 하고(`det_every`), 사이 프레임은 트랙의 움직임으로 박스 위치를 예측합니다.
+추론 횟수는 절반이 되고, 화면 출력은 감지 속도보다 높게 유지됩니다.
+
+### 3. 추적기가 다듬은 박스 대신 원래 감지 박스
+ByteTrack 의 칼만 필터 박스는 가감속 때 실제 차보다 늦거나 앞섭니다. 추적기를 보정해 **원래 감지 박스를 보관**하고,
+바닥 위치는 감지 박스 그대로, 크기만 1€ 필터로 떨림을 줄였습니다. 속도·통과 시각이 영상과 맞게 됐습니다.
+
+### 4. 화면이 아닌 도로 좌표로 판정
+호모그래피로 화면 좌표를 도로 위 미터 좌표로 바꾼 뒤, 카운트 게이트·방향·속도를 모두 미터 단위로 판정합니다.
+원근 때문에 먼 곳에서 생기는 오판(한 대가 선을 두 번 넘나드는 것처럼 보이는 문제)을 물리적인 최소 이동 거리로 걸러냅니다.
+
+### 5. 숫자로 검증하는 구조
+`tools/eval_counts.py` 가 서버와 **같은 파이프라인 코드**로 영상을 끝까지 돌려 이벤트 CSV 를 만들고,
+직접 만든 정답(`results/sample_gt.csv`, 46대)과 시각·방향으로 맞춰 F1 을 계산합니다.
+설정을 바꿀 때마다 숫자로 확인했고, 구조를 크게 바꾼 리팩터링 전후 결과가 **바이트 단위로 같은지**도 이걸로 확인했습니다.
+
+### 6. 전처리도 측정으로 고르기
+CLAHE·선명화는 눈으로는 좋아 보였지만 측정해 보니 오히려 나빴습니다.
+
+| 전처리 | 전체 F1 | 주간 | 야간 | 생성된 트랙 수 (적을수록 끊김 적음) |
+|---|---|---|---|---|
+| 없음 | 96.6 % | 98.4 % | 92.9 % | 71 |
+| **화이트밸런스 + 대비** (채택) | **96.6 %** | **98.4 %** | **92.9 %** | **68** |
+| CLAHE + 선명화 | 89.4 % | 91.2 % | 85.7 % | 86 |
+
+화이트밸런스(shades-of-gray)와 대비(1–99 백분위 늘이기)는 히스토그램으로 계산해 LUT 한 번으로 적용하고,
+어두운 장면을 억지로 밝히지 않도록 어두운 쪽을 고정했습니다. 정확도는 그대로이면서 트랙이 덜 끊겨,
+조명이 계속 바뀌는 실제 CCTV 에 대비한 기본값으로 채택했습니다.
+
+### 7. 조립식 팩 — 같은 엔진, 다른 용도
+```yaml
+# packs/flood/pack.yaml (발췌)
+model: flood_192x320_ncnn_model   # 파인튜닝한 모델만 넣으면 됨
+classes: auto                     # 모델 메타데이터에서 클래스 이름 읽기
+analyzer: zone_alert
+alerts:
+  - name: 침수 감지
+    classes: [water]
+    hold_s: 10        # 10초 넘게 보이면 경보
+    clear_s: 30       # 30초 동안 안 보이면 해제
+```
+GUI 에서 팩을 고르면 서버 재시작 없이 파이프라인이 다시 만들어지고, 카운터 이름·경보 배너·이벤트 표가 팩에 맞게 바뀝니다.
+모델 파일이 없는 팩은 "사용 불가"로 표시되어 고를 수 없습니다. 형식은 [packs/README.md](packs/README.md) 참고.
+
+### 8. 외부 API 는 아껴 쓰기
+국가교통정보센터 API 는 월간 호출 한도가 있습니다. 목록은 6시간, 스트림 URL 은 90분 캐시하고,
+오류가 나면 10분, 한도 초과면 6시간 동안 다시 부르지 않습니다. 인증키가 담긴 스트림 URL 은 서버 안에서만 쓰고
+브라우저·로그로 내보내지 않습니다.
+
+### 9. 오래 켜 두는 장비를 위한 처리
+- 설정 파일은 임시 파일에 쓴 뒤 교체(원자적 저장), 깨지면 `.bak` 으로 복구
+- SQLite WAL 모드로 웹 조회와 기록이 서로 막지 않음
+- 60초 넘게 프레임이 멈추면 감지, 계속되면 프로세스를 끝내 systemd 가 다시 시작
+- 아무도 보지 않는 화면(디버그·원본·모델 입력)은 그리지 않아 CPU 를 아낌
+
+## 실행해 보기
 
 ```bash
-.venv/bin/python tools/eval_counts.py sample.mp4 --out results/sample_events.csv [--line-m 1.8] [--model ...]
-python3 tools/compare_gt.py results/sample_gt.csv results/sample_events.csv
+git clone https://github.com/Kim-Jeong-Seok/edgewatch.git && cd edgewatch
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python tools/export_model.py      # YOLO11n 받아서 NCNN 192x320 으로 변환
+.venv/bin/python app.py                      # 브라우저에서 http://<장치 IP>:8000
 ```
 
-정답의 시각 `t` 는 차가 **카운트 선**을 지나는 영상 시각입니다. 선 위치를 바꾸면 정답과 어긋나 F1 이 낮게 나옵니다.
-`sample_gt.csv` 는 지금 설정의 15 m 선 기준입니다. 예전 1.8 m 선 기준 정답은 `sample_gt_line1.8m.csv` (`--line-m 1.8` 과 함께 씀).
+브라우저에서 영상 소스를 고르고, 도로 위 네 점을 찍어 보정한 뒤 카운트 선을 놓으면 계수가 시작됩니다.
+서비스 등록·평가 방법은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 를 보세요.
+
+## 개인정보·보안
+
+- 인증키(`its_key.txt`)·장치 설정·DB·로그·영상·모델은 저장소에 올리지 않습니다 (`.gitignore`)
+- `.githooks/pre-commit` 이 커밋마다 인증키 값·개인키·이메일·내부망 IP·큰 파일을 검사해 막습니다
+- 문서 이미지는 번호판을 가렸고, 사람이 멀리 있는 장면만 사용했습니다
+
+## 기술 스택
+
+Python 3.13 · Ultralytics YOLO11 · NCNN · OpenCV · Supervision (ByteTrack) · NumPy · Flask · SQLite · systemd · Raspberry Pi OS (Debian 13)
+
+## 한계와 다음 단계
+
+- 야간(헤드라이트만 보이는 구간) F1 92.9 % — 야간 데이터로 파인튜닝 예정
+- 감지(detect) 모델만 지원 — 세그멘테이션 모델은 팩 형식 확장 필요
+- 카메라 한 대 기준 — 여러 카메라를 한 장치에서 돌리려면 추론 스케줄링 필요

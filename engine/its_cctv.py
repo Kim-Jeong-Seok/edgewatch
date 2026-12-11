@@ -1,13 +1,15 @@
 """국가교통정보센터(ITS) 오픈API 실시간 CCTV.
 
 - 인증키: its_key.txt (권한 600, 브라우저·로그에 절대 노출하지 않음)
-- 스트림 주소(HLS)에는 인증키가 인코딩돼 있고 약 2시간 뒤 만료됨 → 주소는 서버 안에서만 쓰고, 연결할 때마다 새로 받음
+- 스트림 주소(HLS)에는 인증키가 인코딩돼 있고 약 2시간 뒤 만료됨 → 주소는 서버 안에서만 쓰고, 90분까지 재사용
+- 월 호출 한도가 있어서 API 는 꼭 필요할 때만 부름 (cctv_list 참고)
 - 소스 이름 형식: "cctv:<ex|its>:<CCTV 이름>"  (ex = 고속도로, its = 국도)
 """
 import json
 import os
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -24,13 +26,26 @@ API = "https://openapi.its.go.kr:9443/cctvInfo"
 KOREA = {"minX": 124.0, "maxX": 132.0, "minY": 33.0, "maxY": 39.0}
 ROAD_KO = {"ex": "고속도로", "its": "국도"}
 PREFIX = "cctv:"
-LIST_TTL = 600  # 목록 캐시(초) — 주소 만료(2시간)보다 충분히 짧게
+LIST_TTL = 6 * 3600    # 이름 목록(검색·확인용) 재사용 시간 — CCTV 목록은 거의 안 바뀜
+URL_TTL = 90 * 60       # 스트림 주소 재사용 시간 (주소 만료 약 2시간보다 짧게)
+FORCE_MIN_GAP = 300     # 스트림이 끊겨 주소를 강제로 새로 받는 건 5분에 한 번까지
+BACKOFF_S = 600         # API 실패 뒤 이 시간 동안은 다시 부르지 않음
+QUOTA_BACKOFF_S = 6 * 3600  # 월 호출 한도 초과(4001)면 더 오래 쉼
+NAMES_FILE = os.path.join(BASE, "data", "cctv_names.json")  # 이름·도로·좌표만 저장 (주소·키 없음) → 재시작해도 API 안 부름
 START_BACK = 2  # 처음엔 끝에서 2번째 조각부터 재생 → 조각 1개(약 15초)가 늘 미리 받아져 있음
 POLL_S = 3.0    # 재생 목록 확인 주기(초)
 SHM = "/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir()  # 조각은 메모리 디스크에 잠깐 둠
 
 _lock = threading.Lock()
-_cache = {"t": 0.0, "items": [], "error": None}
+_fetch_lock = threading.Lock()  # 여러 요청이 동시에 와도 API 는 한 번만
+# names_t: 이름 목록을 받은 시각, urls_t: 스트림 주소를 받은 시각 (파일에서 읽은 목록은 주소가 없어 0)
+_cache = {"names_t": 0.0, "urls_t": 0.0, "items": [], "error": None, "retry_at": 0.0, "calls": 0, "day": ""}
+
+
+class ApiError(RuntimeError):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
 
 
 def has_key():
@@ -42,10 +57,26 @@ def _key():
         return f.read().strip()
 
 
+def _count_call():
+    day = time.strftime("%Y-%m-%d")
+    if _cache["day"] != day:
+        _cache["day"], _cache["calls"] = day, 0
+    _cache["calls"] += 1
+
+
 def _fetch(road):
-    q = urllib.parse.urlencode({"apiKey": _key(), "type": road, "cctvType": 1, "getType": "json", **KOREA})
-    with urllib.request.urlopen(f"{API}?{q}", timeout=20) as r:
-        data = json.load(r).get("response", {}).get("data") or []
+    key = _key()
+    q = urllib.parse.urlencode({"apiKey": key, "type": road, "cctvType": 1, "getType": "json", **KOREA})
+    _count_call()
+    try:
+        with urllib.request.urlopen(f"{API}?{q}", timeout=20) as r:
+            data = json.load(r).get("response", {}).get("data") or []
+    except urllib.error.HTTPError as e:  # 본문에 이유(resultCode, resultMsg)가 옴 — 키가 섞여 있지 않게 지움
+        try:
+            h = json.loads(e.read(2000).decode("utf-8", "replace")).get("header", {})
+            raise ApiError(h.get("resultCode"), str(h.get("resultMsg", "")).replace(key, "***")) from None
+        except (ValueError, AttributeError):
+            raise ApiError(e.code, f"HTTP {e.code}") from None
     if isinstance(data, dict):
         data = [data]
     return [{"source": f"{PREFIX}{road}:{d['cctvname'].strip()}", "name": d["cctvname"].strip(), "road": road,
@@ -53,28 +84,77 @@ def _fetch(road):
             for d in data if d.get("cctvname") and d.get("cctvurl")]
 
 
-def cctv_list(force=False):
-    """전국 실시간 CCTV 목록 (주소 포함 — 서버 안에서만 사용)."""
+def _load_names():
+    """재시작 직후: 저장해 둔 이름 목록으로 검색·확인 (API 호출 없이). 주소는 없음."""
+    try:
+        with open(NAMES_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        _cache["items"] = [{**it, "url": None} for it in d["items"]]
+        _cache["names_t"] = float(d["t"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+
+def _save_names(items, t):
+    try:
+        os.makedirs(os.path.dirname(NAMES_FILE), exist_ok=True)
+        tmp = NAMES_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"t": t, "items": [{k: v for k, v in it.items() if k != "url"} for it in items]}, f, ensure_ascii=False)
+        os.replace(tmp, NAMES_FILE)
+    except OSError:
+        pass
+
+
+def cctv_list(need_url=False, max_age=None):
+    """전국 실시간 CCTV 목록 (주소 포함 — 서버 안에서만 사용).
+    호출 한도를 아끼려고 API 는 꼭 필요할 때만 부름:
+      - 검색·확인(need_url=False): 이름 목록이 LIST_TTL 안이면 재사용 (재시작해도 파일에서 읽음)
+      - 스트림 주소(need_url=True): 주소가 max_age(기본 URL_TTL) 안이면 재사용
+      - 실패하면 BACKOFF_S(한도 초과면 QUOTA_BACKOFF_S) 동안은 다시 부르지 않고 이전 목록을 씀"""
     with _lock:
-        if not force and _cache["items"] and time.time() - _cache["t"] < LIST_TTL:
-            return _cache["items"]
+        if not _cache["items"] and not _cache["names_t"]:
+            _load_names()
     if not has_key():
         return []
-    try:
-        items, seen = [], set()
-        for road in ("ex", "its"):
-            for it in _fetch(road):
-                if it["source"] not in seen:  # 같은 이름이 두 번 오면 앞의 것만
-                    seen.add(it["source"])
-                    items.append(it)
+    now = time.time()
+
+    def fresh():
+        if need_url:
+            return _cache["items"] and now - _cache["urls_t"] < (max_age or URL_TTL)
+        return _cache["items"] and now - _cache["names_t"] < LIST_TTL
+
+    with _fetch_lock:
         with _lock:
-            _cache.update(t=time.time(), items=items, error=None)
-    except Exception as e:  # 네트워크·API 오류 → 이전 목록 유지
+            if fresh() or now < _cache["retry_at"]:
+                return _cache["items"]
+        try:
+            items, seen = [], set()
+            for road in ("ex", "its"):
+                for it in _fetch(road):
+                    if it["source"] not in seen:  # 같은 이름이 두 번 오면 앞의 것만
+                        seen.add(it["source"])
+                        items.append(it)
+            with _lock:
+                _cache.update(names_t=now, urls_t=now, items=items, error=None, retry_at=0.0)
+            _save_names(items, now)
+            print(time.strftime("[%m-%d %H:%M:%S]"), f"CCTV 목록 받음: {len(items)}개 (오늘 API 호출 {_cache['calls']}번)", flush=True)
+        except Exception as e:  # 네트워크·API 오류 → 이전 목록 유지, 한동안 다시 안 부름
+            quota = isinstance(e, ApiError) and str(e.code) == "4001"
+            wait = QUOTA_BACKOFF_S if quota else BACKOFF_S
+            msg = ("월간 API 호출 한도 초과 — 국가교통정보센터에서 한도를 늘리거나 다음 달 초기화를 기다려야 해요" if quota
+                   else str(e) if isinstance(e, ApiError) else type(e).__name__)
+            with _lock:
+                _cache["retry_at"] = now + wait
+                _cache["error"] = f"{msg} (다음 시도 {time.strftime('%H:%M', time.localtime(now + wait))})"
+            print(time.strftime("[%m-%d %H:%M:%S]"), f"CCTV 목록 받기 실패: {msg} → {wait // 60}분 뒤 다시 시도", flush=True)
         with _lock:
-            _cache["error"] = f"{type(e).__name__}"
-        print(f"CCTV 목록 받기 실패: {type(e).__name__}", flush=True)
+            return _cache["items"]
+
+
+def api_status():
     with _lock:
-        return _cache["items"]
+        return {"error": _cache["error"], "calls_today": _cache["calls"] if _cache["day"] == time.strftime("%Y-%m-%d") else 0}
 
 
 def public_list(q="", limit=60):
@@ -93,8 +173,9 @@ def exists(src):
     return any(it["source"] == src for it in cctv_list())
 
 
-def stream_url(src, fresh=True):
-    for it in cctv_list(force=fresh):
+def stream_url(src, fresh=False):
+    """스트림 주소. fresh=True(끊겨서 다시 연결) 면 FORCE_MIN_GAP 보다 오래된 주소만 새로 받음."""
+    for it in cctv_list(need_url=True, max_age=FORCE_MIN_GAP if fresh else URL_TTL):
         if it["source"] == src:
             return it["url"]
     return None
@@ -163,9 +244,10 @@ class LiveCapture:
 
     def _media_playlist(self):
         """API 주소(마스터 목록) → 실제 조각 목록 주소."""
-        url = stream_url(self.source)
+        url = stream_url(self.source, fresh=self.reconnects > 0)  # 처음 연결은 받아 둔 주소 재사용
         if not url:
-            raise RuntimeError("목록에서 CCTV를 못 찾음")
+            err = api_status()["error"]
+            raise RuntimeError(f"CCTV 주소를 못 받음: {err}" if err else "목록에서 CCTV를 못 찾음")
         body, final = self._get(url)
         text = body.decode("utf-8", "replace")
         if "#EXT-X-STREAM-INF" in text:  # 화질별 목록 → 첫 번째

@@ -188,7 +188,7 @@ def api_cctv():
     if not its_cctv.has_key():
         return jsonify({"items": [], "total": 0, "error": "its_key.txt 가 없어요"})
     items, total = its_cctv.public_list(request.args.get("q", ""))
-    return jsonify({"items": items, "total": total, "error": its_cctv._cache["error"]})
+    return jsonify({"items": items, "total": total, **its_cctv.api_status()})
 
 
 @app.route("/api/stats")
