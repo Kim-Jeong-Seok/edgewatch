@@ -1,0 +1,41 @@
+#!/bin/bash
+# 커밋 전 비밀·개인정보 검사. 걸리면 커밋을 막는다 (찾은 값 자체는 출력하지 않음).
+# 설치: git config core.hooksPath .githooks   (저장소를 새로 받은 뒤 한 번)
+# 정말 의도한 경우에만: git commit --no-verify
+set -u
+fail=0
+bad() { echo "✗ $1"; fail=1; }
+
+# 1) 커밋 작성자 이메일: GitHub noreply 주소만 허용 (공개 저장소에 개인 메일이 남지 않게)
+email=$(git var GIT_AUTHOR_IDENT | sed -E 's/.*<([^>]*)>.*/\1/')
+[[ "$email" == *@users.noreply.github.com ]] || bad "작성자 이메일이 GitHub noreply 주소가 아니에요 (git config user.email 확인)"
+
+files=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -z "$files" ] && exit $fail
+
+# 2) 올리면 안 되는 파일
+while IFS= read -r f; do
+  case "$f" in
+    its_key.txt|*.key|.env|gui_config.json*|*.db|*.db-*|data/*|logs/*|models/*|*.pt|*.mp4|*.avi|*.mov|*.mkv|backup/*|share/*)
+      bad "올리면 안 되는 파일: $f" ;;
+  esac
+  size=$(git cat-file -s ":$f" 2>/dev/null || echo 0)
+  [ "$size" -gt 5000000 ] && bad "5MB 넘는 파일: $f"
+done <<< "$files"
+
+# 3) 내용 검사 (스테이징된 내용 기준)
+key=""
+[ -f its_key.txt ] && key=$(tr -d '\r\n' < its_key.txt)
+while IFS= read -r f; do
+  body=$(git show ":$f" 2>/dev/null) || continue
+  [ -n "$key" ] && grep -qF -- "$key" <<< "$body" && bad "ITS 인증키가 들어 있음: $f"
+  grep -qE 'BEGIN [A-Z ]*PRIVATE KEY' <<< "$body" && bad "개인키가 들어 있음: $f"
+  grep -qiE 'apiKey=[A-Za-z0-9]{16,}' <<< "$body" && bad "URL 에 키가 박혀 있음: $f"
+  grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' <<< "$body" | grep -vqE '(noreply|example\.(com|org)|users\.noreply\.github\.com)$' \
+    && [ "$f" != ".githooks/pre-commit" ] && bad "이메일 주소가 들어 있음: $f"
+  grep -qE '\b(192\.168|10)\.[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?\b|\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}\b' <<< "$body" \
+    && [ "$f" != ".githooks/pre-commit" ] && bad "내부망 IP 가 들어 있음: $f"
+done <<< "$files"
+
+[ $fail -eq 0 ] || echo "→ 커밋을 막았어요. 위 항목을 고친 뒤 다시 커밋하세요."
+exit $fail

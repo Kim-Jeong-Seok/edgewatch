@@ -1,0 +1,1082 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>차량 카운트</title>
+<style>
+  :root { --bg:#111418; --panel:#1b1f25; --line:#2c323a; --fg:#e6e8eb; --dim:#8b939e;
+          --accent:#ffd400; --cyan:#00e5ff; --green:#50dc50; --orange:#ff8c00; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, "Apple SD Gothic Neo", "Malgun Gothic", "NanumGothic", sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header .meta { color:var(--dim); font-variant-numeric:tabular-nums; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:16px; padding:16px; }
+  @media (max-width:1000px){ main { grid-template-columns:1fr; } }
+  .stage { position:relative; align-self:start; background:#000; border-radius:6px; overflow:hidden; }
+  .stage img { display:block; width:100%; height:auto; }
+  .stage img.pixel { image-rendering:pixelated; }  /* 모델 입력 화면: 픽셀을 뭉개지 않고 그대로 */
+  .stage canvas { position:absolute; inset:0; width:100%; height:100%; touch-action:none; }
+  .stage video { display:block; width:100%; height:auto; background:#000; }
+  .stage #live, .stage #roiLayer, .stage #staticLayer { pointer-events:none; }
+  .mbadge { position:absolute; left:10px; bottom:10px; background:#000b; padding:3px 9px; border-radius:4px;
+            font-size:12px; color:#cfd3d8; pointer-events:none; }
+  .stage.edit canvas { cursor:crosshair; }
+  .badge { position:absolute; top:10px; right:10px; background:#000a; padding:4px 10px; border-radius:4px; font-size:13px; }
+  aside { display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px; }
+  .card h2 { font-size:13px; margin:0 0 8px; color:var(--dim); font-weight:600; }
+  .counts { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; text-align:center; }
+  .counts b { display:block; font-size:26px; font-variant-numeric:tabular-nums; }
+  .counts span { color:var(--dim); font-size:12px; }
+  .approach { color:var(--green); } .away { color:var(--orange); }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:3px 4px; border-bottom:1px solid var(--line); font-size:13px; }
+  th { color:var(--dim); font-weight:500; }
+  .events { max-height:260px; overflow:auto; }
+  label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:6px 0; }
+  input[type=number] { width:90px; }
+  select { max-width:190px; min-width:0; }
+  label > span, label { min-width:0; }
+  input, select { background:#0d1014; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:4px 6px; font:inherit; }
+  button { background:#2a3038; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:6px 12px; font:inherit; cursor:pointer; }
+  button:hover { background:#343b45; }
+  button.primary { background:#1f6feb; border-color:#1f6feb; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .hint { color:var(--dim); font-size:12px; margin:6px 0; }
+  .err { color:#ff6b6b; font-size:12px; min-height:1em; }
+  .hidden { display:none !important; }
+  [hidden] { display:none !important; }
+  .sysTime { float:right; font-weight:400; font-variant-numeric:tabular-nums; }
+  .meter { display:grid; grid-template-columns:44px 1fr 92px; align-items:center; gap:8px; margin:4px 0; }
+  .meter span { color:var(--dim); font-size:12px; }
+  .meter b { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; }
+  .bar { height:8px; background:#0d1014; border-radius:4px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:var(--green); }
+  .cores { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:2px 0 8px 52px; }
+  .cores div { height:4px; background:#0d1014; border-radius:2px; overflow:hidden; }
+  .cores i { display:block; height:100%; background:#8b939e; }
+  .sysgrid { display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; margin-top:8px; }
+  .sysgrid span { display:block; color:var(--dim); font-size:12px; }
+  .sysgrid b { font-variant-numeric:tabular-nums; font-weight:600; }
+  .warn { color:#ff6b6b; }
+  .seg { display:flex; gap:0; margin:4px 0 8px; }
+  .seg button { flex:1; border-radius:0; }
+  .seg button:first-child { border-radius:4px 0 0 4px; } .seg button:last-child { border-radius:0 4px 4px 0; }
+  .seg button.on { background:var(--accent); color:#111; font-weight:700; }
+  .f1row { display:flex; align-items:baseline; gap:10px; margin:4px 0 10px; }
+  .f1row b { font-size:34px; }
+  .f1row span { color:var(--dim); }
+  header { flex-wrap:wrap; }
+  label.src { display:flex; gap:6px; align-items:center; margin:0; color:var(--dim); }
+  label.src select { max-width:none; }
+  .prog { width:140px; height:6px; background:#0d1014; border-radius:3px; overflow:hidden; }
+  .prog i { display:block; height:100%; width:0; background:var(--cyan); }
+  table.lat td:not(:first-child), table.lat th:not(:first-child) { text-align:right; }
+  table.lat tr.sum td { font-weight:700; border-top:1px solid var(--dim); }
+  .disp { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; color:var(--dim); font-size:12px; margin-top:4px; }
+  .disp label { margin:0; gap:6px; justify-content:flex-start; }
+  .disp input[type=range] { width:90px; }
+  .disp span { min-width:30px; font-variant-numeric:tabular-nums; color:var(--fg); }
+  .disp button { padding:2px 8px; font-size:12px; }
+  small.dim { color:var(--dim); }
+  .alertbox { margin-top:8px; padding:8px 10px; border-radius:8px; background:#5a1010; border:1px solid #ff5a5a; color:#ffd9d9; font-weight:600; }
+  .alert { color:#ff5a5a; } .enter { color:var(--green); }
+  .states { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; font-size:12px; }
+  .states span { background:#0d1014; border:1px solid var(--line); border-radius:10px; padding:1px 8px; color:var(--dim); }
+  .states b { color:var(--fg); margin-left:4px; font-variant-numeric:tabular-nums; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>차량 카운트</h1>
+  <label class="src" title="영상을 바꾸면 처음부터 재생하고 카운트가 초기화돼요">영상
+    <select id="srcSel"></select></label>
+  <label class="src" title="국가교통정보센터 실시간 CCTV — 이름으로 검색해서 고르면 바로 연결해요 (고속도로·국도)">실시간 CCTV
+    <input id="cctvQ" list="cctvList" placeholder="검색 (예: 대원IC)" autocomplete="off" style="width:170px">
+    <datalist id="cctvList"></datalist></label>
+  <label class="src" title="보기: 원본 영상 위에 브라우저가 선명하게 그림 · 디버그: 서버가 추론 결과를 그려 넣은 화면">화면
+    <select id="viewSel"><option value="view">보기 (원본 + 오버레이)</option><option value="debug">디버그 (추론 해상도)</option><option value="model">모델 입력 (실제 추론 이미지)</option></select></label>
+  <div class="prog" title="재생 위치"><i id="progBar"></i></div>
+  <span class="meta" id="progTxt"></span>
+  <span class="meta" id="meta">연결 중…</span>
+  <span class="warn" id="srcWarn"></span>
+</header>
+<main>
+  <div>
+    <div class="stage" id="stage">
+      <img id="video" alt="영상">
+      <video id="player" muted playsinline preload="auto" hidden></video>
+      <!-- 보기 화면 레이어 (투명 필름 겹치기, 아래→위): 구역 강조(매 프레임) · 정적 도형(보정·크기 바뀔 때만) · 차량(매 프레임) -->
+      <canvas id="roiLayer"></canvas>
+      <canvas id="staticLayer"></canvas>
+      <canvas id="live"></canvas>
+      <canvas id="overlay"></canvas>
+      <div class="mbadge" id="modeBadge"></div>
+      <div class="badge hidden" id="editBadge">보정 편집 중 · 영상 일시정지</div>
+    </div>
+    <p class="hint legend">
+      <i style="background:var(--accent)"></i>감지 구역
+      <i style="background:var(--cyan);margin-left:10px"></i>카운트 선
+      <i style="background:#ff50ff;margin-left:10px"></i>구간 속도 선 A·B
+      <i style="background:var(--green);margin-left:10px"></i>순방향 (다가옴)
+      <i style="background:var(--orange);margin-left:10px"></i>역방향 (멀어짐)
+      <i style="background:#6fa8ff;margin-left:10px"></i>방향 판단 중
+      <i style="background:#ff9db0;margin-left:10px"></i>일시정지 (10초 이하)
+      <i style="background:#ff5a5a;margin-left:10px"></i>정차
+      <i style="background:#b98cff;margin-left:10px"></i>주차 (5분 넘게 정지)
+      <i style="border:1px dashed #ccc;margin-left:10px"></i>구역 밖 (점선 · 속도 ≈ 어림값)
+    </p>
+    <div class="disp" id="dispBox" title="보기 화면에만 적용돼요. 이 브라우저에 저장돼요.">
+      <b>표시</b>
+      <label>구역 감마 <input type="range" id="dRoiGamma" min="1" max="2.5" step="0.05"><span id="vRoiGamma"></span></label>
+      <label>구역 채우기 <input type="range" id="dRoiFill" min="0" max="0.5" step="0.02"><span id="vRoiFill"></span></label>
+      <label>라벨 감마 <input type="range" id="dLblGamma" min="1" max="2.5" step="0.05"><span id="vLblGamma"></span></label>
+      <label>라벨 불투명도 <input type="range" id="dLblAlpha" min="0.4" max="1" step="0.05"><span id="vLblAlpha"></span></label>
+      <button id="dReset">기본값</button>
+    </div>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <filter id="roiGamma" color-interpolation-filters="sRGB"><feComponentTransfer>
+        <feFuncR type="gamma" amplitude="1" exponent="1" offset="0"/><feFuncG type="gamma" amplitude="1" exponent="1" offset="0"/>
+        <feFuncB type="gamma" amplitude="1" exponent="1" offset="0"/></feComponentTransfer></filter>
+    </svg>
+  </div>
+
+  <aside>
+    <div class="card">
+      <h2>라즈베리파이 <span class="sysTime" id="sTime"></span></h2>
+      <div class="meter"><span>CPU</span><div class="bar"><i id="bCpu"></i></div><b id="sCpu">-</b></div>
+      <div class="cores" id="sCores"></div>
+      <div class="meter"><span>메모리</span><div class="bar"><i id="bMem"></i></div><b id="sMem">-</b></div>
+      <div class="sysgrid">
+        <div><span>온도</span><b id="sTemp">-</b></div>
+        <div><span>클럭</span><b id="sFreq">-</b></div>
+        <div><span>부하 (1/5/15분)</span><b id="sLoad">-</b></div>
+        <div><span>이 프로그램</span><b id="sProc">-</b></div>
+      </div>
+      <div class="hint" id="sThrottle"></div>
+    </div>
+
+    <div class="card">
+      <h2>지연 (프레임 1장 처리, ms)</h2>
+      <table class="lat">
+        <thead><tr><th>단계</th><th>추론 프레임</th><th>예측 프레임</th></tr></thead>
+        <tbody id="latBody"></tbody>
+      </table>
+      <div class="sysgrid">
+        <div><span>전체 평균</span><b id="latAvg">-</b></div>
+        <div><span>p95 / 최대</span><b id="latP95">-</b></div>
+      </div>
+      <p class="hint">읽기부터 JPEG 완성까지 서버 안에서 걸린 시간이에요. 네트워크 전송과 브라우저 표시(보통 수십 ms),
+        실제 카메라의 센서·버퍼 지연은 포함되지 않아요. 디버그 화면을 보는 사람이 없으면 서버는 그리기·JPEG 인코딩을 하지 않아서 그 두 칸이 0이 돼요.</p>
+    </div>
+
+    <div class="card">
+      <h2><span id="cTitle">통과 대수</span> <small class="dim" id="cSince" style="font-weight:400"></small></h2>
+      <div class="counts">
+        <div><b class="approach" id="cApproach">0</b><span id="lApproach">순방향 (다가옴)</span></div>
+        <div><b class="away" id="cAway">0</b><span id="lAway">역방향 (멀어짐)</span></div>
+        <div><b id="cZone">0</b><span>구역 안</span></div>
+      </div>
+      <div class="alertbox hidden" id="alertBox"></div>
+      <div class="states" id="stateRow"></div>
+      <div class="row" style="margin-top:10px">
+        <button id="btnEdit">보정·구역 편집</button>
+        <button id="btnReset">카운트 초기화</button>
+      </div>
+    </div>
+
+    <div class="card hidden" id="editCard">
+      <h2>보정 (거리 계산 방법)</h2>
+      <label title="카메라 사양의 가로 화각. 비워 두면 CCTV 40°, USB 카메라·영상 파일 65°로 가정해요.">카메라 가로 화각 (°, 알면 입력) <input type="number" step="1" min="10" max="150" id="acFov" placeholder="모르면 비움"></label>
+      <div class="row"><button class="primary" id="btnAutoCal">차선·차량으로 자동 보정</button></div>
+      <p class="hint" id="acInfo">처리하는 동안 모은 배경·차량 궤적으로 보정점 ①~④, 폭·길이, 구역, 카운트·속도 선을 자동으로 채워요.
+        결과를 화면에서 확인하고 "적용·저장"을 눌러야 저장돼요.</p>
+      <div class="seg" id="modeSeg">
+        <button data-mode="manual">수동 · 점 4개</button><button data-mode="auto">자동 · 카메라 설치값</button>
+      </div>
+      <div id="manualBox">
+        <p class="hint">도로 위에서 실제 거리를 아는 사각형의 네 꼭짓점을
+          <b>① 가까운 왼쪽 → ② 가까운 오른쪽 → ③ 먼 오른쪽 → ④ 먼 왼쪽</b> 순서로 맞추세요.
+          점을 끌어서 옮기거나, "다시 찍기" 후 화면을 네 번 클릭하세요. 실제로 잰 길이를 쓰면 가장 정확해요.</p>
+      </div>
+      <div id="autoBox">
+        <p class="hint">카메라 설치값으로 보정 사각형을 계산해요. 각도가 1° 틀리면 거리가 수 % 틀려지니,
+          가능하면 차선 도색 길이처럼 실제 길이를 아는 것과 화면의 격자를 맞춰 보세요.</p>
+        <label>설치 높이 (m) <input type="number" step="0.1" min="0.5" id="aH"></label>
+        <label>하향 각도 (°) <input type="number" step="0.5" id="aTilt"></label>
+        <label>각도 기준 <select id="aTiltRef">
+          <option value="h">수평에서 아래로 (0=수평, 90=바로 아래)</option>
+          <option value="v">수직에서 (0=바로 아래, 90=수평)</option></select></label>
+        <label>가로 화각 (°) <input type="number" step="0.5" min="1" max="170" id="aFov"></label>
+        <label>좌우 방향 (°, 오른쪽 +) <input type="number" step="0.5" id="aPan"></label>
+        <label>기울기·롤 (°) <input type="number" step="0.5" id="aRoll"></label>
+        <label>도로 중심 위치 (m, 카메라 기준 오른쪽 +) <input type="number" step="0.1" id="aOffset"></label>
+        <label>기준 시작 거리 (m, 카메라 바로 아래부터) <input type="number" step="0.5" min="0" id="aStart"></label>
+        <div class="row"><button id="btnFitView">보이는 범위로 맞추기</button></div>
+        <p class="hint" id="autoInfo"></p>
+      </div>
+      <label><span id="lblW">①↔② 실제 폭 (m)</span> <input type="number" step="0.1" min="0.1" id="fW"></label>
+      <label><span id="lblL">②↔③ 실제 길이 (m)</span> <input type="number" step="0.1" min="0.1" id="fL"></label>
+      <div class="row" id="estRow"><button id="btnEstimate">지금 점으로 카메라 설치값 추정 → 자동 모드</button></div>
+      <h2 style="margin-top:12px">감지 구역 · 카운트 선</h2>
+      <div class="seg" id="zoneSeg">
+        <button data-z="rect">사각형 (보정 기준)</button><button data-z="poly">다각형 (직접 그리기)</button>
+      </div>
+      <div id="zoneRectBox">
+        <p class="hint">가까운 변(①②)을 0m로 해서 멀어지는 쪽으로 잰 거리예요. 음수도 돼요. 좌우는 보정 폭에 0.5m 여유를 더해요.</p>
+        <label>구역 시작 (m) <input type="number" step="0.1" id="fNear"></label>
+        <label>구역 끝 (m) <input type="number" step="0.1" id="fFar"></label>
+      </div>
+      <div id="zonePolyBox" hidden>
+        <p class="hint">노란 점을 끌어서 차선에 맞추세요. <b>선분 위를 클릭</b>하면 점이 추가되고, <b>점을 우클릭(길게 누르기)</b>하면 지워져요.
+          "새로 그리기" 후에는 화면을 클릭해 점을 차례로 찍으세요(3개 이상). 카운트·속도 선은 구역 안 부분만 쓰여요.</p>
+        <div class="row"><button id="btnZoneNew">새로 그리기</button><button id="btnZoneFromRect">지금 사각형에서 시작</button></div>
+        <p class="hint" id="zoneInfo"></p>
+      </div>
+      <label>카운트 선 (m, 보정 ①② 기준) <input type="number" step="0.1" id="fLine"></label>
+      <label>구간 속도 선 A (m) <input type="number" step="0.1" id="fSpA"></label>
+      <label>구간 속도 선 B (m) <input type="number" step="0.1" id="fSpB"></label>
+      <p class="hint">구간 속도 = (B − A 거리) ÷ (두 선을 지난 시간 차). 보정 치수가 정확해야 맞아요.</p>
+      <label>1m 격자 표시 <input type="checkbox" id="fGrid"></label>
+      <h2 style="margin-top:12px">추론</h2>
+      <label title="무엇을 감지해서 어떻게 판단할지 묶은 모듈이에요 (packs/이름/pack.yaml). 바꾸면 그 팩의 모델로 바뀌고 처음부터 다시 처리해요.">용도 모듈 (팩) <select id="fPack"></select></label>
+      <p class="hint" id="packInfo"></p>
+      <label>모델 <select id="fModel"></select></label>
+      <label>트래커 <select id="fTracker"></select></label>
+      <label>프레임 스킵 (stride) <input type="number" min="1" max="10" step="1" id="fStride"></label>
+      <label>추론 간격 (det_every) <input type="number" min="1" max="10" step="1" id="fDetEvery"></label>
+      <p class="hint">stride: N장마다 1장만 읽고 나머지는 버려요. det_every: 읽은 프레임 N장마다 한 번만 추론하고,
+        사이 프레임은 칼만 필터 예측으로 박스를 이어 그려요.</p>
+      <label>신뢰도 (conf) <input type="number" min="0.05" max="0.95" step="0.05" id="fConf"></label>
+      <label>추론 스레드 (1~4) <input type="number" min="1" max="4" step="1" id="fThreads"></label>
+      <label>스트림 해상도 <select id="fStreamW">
+        <option value="1280">1280 (원본)</option><option value="960">960</option><option value="640">640</option>
+      </select></label>
+      <label>JPEG 품질 (30~95) <input type="number" min="30" max="95" step="5" id="fJpegQ"></label>
+      <label>실제 재생 속도 맞춤 <input type="checkbox" id="fRealtime"></label>
+      <label title="감지 구역과 그 근처 차량만 잘라서 추론해요. 추론 비용은 같고 구역 안 해상도가 올라가요. 구역 밖 먼 차는 덜 잡혀요.">구역 주변만 추론 (적응형) <input type="checkbox" id="fCrop"></label>
+      <label title="모델에 넣기 직전 이미지를 보정해요. 모델 입력 화면에서 효과를 볼 수 있어요. 화이트밸런스는 가로등·카메라 색 틀어짐을 걷어내고, 콘트라스트는 뿌연 화면(안개·비·해질녘)을 또렷하게 펼쳐요. 밝기 보정(CLAHE)은 어두운 곳의 윤곽을 살려요.">추론 전처리 <select id="fFilter">
+        <option value="">없음</option><option value="wb,contrast">색·대비 자동 보정 (화이트밸런스 + 콘트라스트)</option>
+        <option value="wb">화이트밸런스</option><option value="contrast">콘트라스트 (대비 늘이기)</option>
+        <option value="wb,contrast,clahe_dark">색·대비 보정 + 어두울 때 밝기 보정</option>
+        <option value="clahe_dark">어두울 때만 밝기 보정</option><option value="clahe">밝기 보정 (CLAHE)</option>
+        <option value="sharpen">선명화</option><option value="clahe,sharpen">밝기 보정 + 선명화</option><option value="gray">흑백 (비교용)</option>
+      </select></label>
+      <div class="err" id="err"></div>
+      <div class="row">
+        <button class="primary" id="btnApply">적용·저장</button>
+        <button id="btnRepick">다시 찍기</button>
+        <button id="btnCancel">취소</button>
+      </div>
+    </div>
+
+    <div class="card" id="accCard">
+      <h2>정확도 (정답 대비)</h2>
+      <div id="accNone" class="hint">이 영상의 정답 파일(results/&lt;영상이름&gt;_gt.csv)이 없어서 채점할 수 없어요.</div>
+      <div id="accBody" hidden>
+        <div class="f1row"><b id="accF1">-</b><span>F1 점수</span></div>
+        <div class="sysgrid">
+          <div><span>정밀도 (맞음 / 검출)</span><b id="accP">-</b></div>
+          <div><span>재현율 (맞음 / 정답)</span><b id="accR">-</b></div>
+          <div><span>놓침</span><b id="accMiss">-</b></div>
+          <div><span>오탐·중복 / 방향 틀림</span><b id="accExtra">-</b></div>
+        </div>
+        <p class="hint" id="accHint"></p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 id="evTitle">최근 통과</h2>
+      <div class="events">
+        <table>
+          <thead id="evHead"><tr><th>시각</th><th>ID</th><th>종류</th><th>방향</th><th title="선 A→B 통과 시간으로 잰 속도">구간</th><th title="통과 순간 1초 평균 속도">순간</th></tr></thead>
+          <tbody id="events"></tbody>
+        </table>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script src="/static/camera.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const video = $("video"), canvas = $("overlay"), ctx = canvas.getContext("2d"), stage = $("stage");
+const CLS = { car: "승용차", motorcycle: "오토바이", bus: "버스", truck: "트럭" };
+const DIR = { approach: "순방향", away: "역방향" };
+const CLS0 = { ...CLS }, EV_HEAD0 = document.getElementById("evHead").innerHTML;
+let curPack = null;
+function applyPack(pk) {  // 팩(용도 모듈)에 맞춰 카운트 칸 이름·클래스 이름·기록 표 머리를 바꿈
+  curPack = pk.name;
+  const ck = Object.keys(pk.counters), line = pk.kind === "line_count";
+  $("lApproach").textContent = pk.counters[ck[0]] || ""; $("lAway").textContent = pk.counters[ck[1]] || "";
+  $("cApproach").className = line ? "approach" : ck[0]; $("cAway").className = line ? "away" : ck[1];
+  Object.keys(CLS).forEach(k => delete CLS[k]); Object.assign(CLS, CLS0, pk.labels || {});
+  Object.assign(DIR, { enter: "진입", alert: "경보" });
+  $("cTitle").textContent = line ? "통과 대수" : `${pk.title || "감시"} 현황`;
+  $("evTitle").textContent = line ? "최근 통과" : "최근 기록";
+  $("evHead").innerHTML = line ? EV_HEAD0 : "<tr><th>시각</th><th>ID</th><th>대상</th><th>종류</th><th>상태</th><th></th></tr>";
+  if (!line) $("stateRow").innerHTML = "";
+}
+let serverDown = false;
+let cfg = null, editing = false, pts = [], drag = -1, imgW = 1280, imgH = 720;
+let zpoly = null, zoneMode = "rect", dragZ = -1;  // 다각형 구역 (원본 화면 좌표), 편집 중 끄는 구역 점
+
+// ---------- 통계 ----------
+async function poll() {
+  try {
+    const s = await (await fetch("/api/stats")).json();
+    if (s.counts) {
+      const pk = s.pack || { kind: "line_count", counters: { approach: "순방향 (다가옴)", away: "역방향 (멀어짐)" }, labels: {} };
+      const ck = Object.keys(pk.counters);
+      if (pk.name !== curPack) applyPack(pk);
+      $("cApproach").textContent = s.counts[ck[0]] || 0;
+      $("cAway").textContent = s.counts[ck[1]] || 0;
+      $("alertBox").classList.toggle("hidden", !(s.alerts && s.alerts.length));
+      if (s.alerts && s.alerts.length) $("alertBox").textContent = "⚠ 경보: " +
+        s.alerts.map(a => `${a.name} (${Math.round(a.since)}초째, 구역 안 ${a.n}개)`).join(" · ");
+      $("cZone").textContent = s.in_zone;
+      $("cSince").textContent = s.counts_since ? `· 누적 (${s.counts_since} 초기화 이후)` : "· 누적";
+      if (s.states && pk.kind === "line_count") $("stateRow").innerHTML = Object.entries(STATE_KO).map(([k, v]) =>
+        `<span>${v}<b>${s.states[k] || 0}</b></span>`).join("") +
+        (s.color_off ? `<span title="어둡거나 흑백인 화면에서는 전조등·가로등 색에 좌우돼서 색을 판단하지 않아요">${s.color_off === "dark" ? "야간" : "흑백 화면"} · 색상 판단 안 함</span>` : "");
+      $("meta").textContent = `출력 ${s.fps} FPS · 추론 ${s.det_fps}/s` +
+        (s.rt_ratio != null ? ` · 실시간 대비 x${s.rt_ratio}` : "") +
+        ` · ${s.pack ? s.pack.title + " · " : ""}${s.model} · ${s.live ? `CCTV ${s.live.status}${s.live.reconnects ? ` (재연결 ${s.live.reconnects}회)` : ""}` : `영상 ${s.video_t}s`}` +
+        (s.paused ? " · 처리 멈춤" : "");
+      if (pk.kind !== "line_count") $("events").innerHTML = s.events.map(e =>
+        `<tr><td>${e.wall}</td><td>#${e.id}</td><td>${CLS[e.cls] || e.cls || ""}</td>` +
+        `<td class="${e.dir}">${DIR[e.dir] || e.dir}</td>` +
+        `<td>${e.dir === "alert" ? (e.state === "ended" ? `해제 (${e.speed}초)` : "<b>진행 중</b>") : ""}</td><td></td></tr>`).join("");
+      else $("events").innerHTML = s.events.map(e =>
+        `<tr><td>${e.wall}</td><td>#${e.id}</td><td>${[COLOR_KO[e.color], CLS[e.cls] || e.cls].filter(Boolean).join(" ")}` +
+        `${e.state === "slow" ? ' <small class="dim">서행</small>' : ""}</td>` +
+        `<td class="${e.dir}">${DIR[e.dir]}</td><td><b>${e.sec_speed == null ? "-" : e.sec_speed}</b></td>` +
+        `<td>${e.speed == null ? "-" : e.speed}</td></tr>`).join("");
+    }
+    if (s.latency) renderLatency(s.latency);
+    renderAccuracy(s.accuracy, s.video_t);
+    if (Date.now() - srcChangedAt > 1500) {
+      $("srcWarn").textContent = s.profile_inherited
+        ? "⚠ 이 영상은 아직 보정하지 않아 다른 영상의 보정값을 쓰는 중이에요. 보정·구역 편집에서 저장하면 이 영상 전용이 돼요." : "";
+    }
+    if (s.duration) {
+      $("progBar").style.width = `${Math.min(100, s.video_t / s.duration * 100)}%`;
+      $("progTxt").textContent = `${mmss(s.video_t)} / ${mmss(s.duration)}`;
+    } else { $("progBar").style.width = "0"; $("progTxt").textContent = ""; }
+    if (s.source && $("srcSel").value !== s.source && document.activeElement !== $("srcSel")
+        && Date.now() - srcChangedAt > 5000) {  // 다른 화면에서 바꾼 경우
+      if (![...$("srcSel").options].some(o => o.value === s.source)) loadSources();  // 새 CCTV 등 목록에 없는 소스
+      else $("srcSel").value = $("srcSel").dataset.prev = s.source;
+    }
+    serverPaused = !!s.paused;
+    if (serverDown && !editing) showMode(true);  // 서버 재시작 후 영상 자동 재연결
+    serverDown = false;
+  } catch (e) { $("meta").textContent = "서버 연결 끊김"; serverDown = true; }
+  setTimeout(poll, 500);
+}
+
+// ---------- 화면 모드: 보기(원본 + 브라우저 오버레이) / 디버그(서버가 그린 추론 화면) ----------
+const player = $("player"), live = $("live"), lctx = live.getContext("2d");
+const roiL = $("roiLayer"), rctx = roiL.getContext("2d"), statL = $("staticLayer"), sctx = statL.getContext("2d");
+let staticKey = null, staticGeom = null, staticJson = "", staticDraws = 0;
+const VIEW_DELAY = 0.5;   // 원본을 이만큼 늦게 보여주고 그 시각의 추적 결과를 정확히 겹침 (초)
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+const FONT = '600 13px system-ui, "Apple SD Gothic Neo", "Malgun Gothic", "NanumGothic", sans-serif';
+let viewMode = ["debug", "model"].includes(localStorage.getItem("viewMode")) ? localStorage.getItem("viewMode") : "view";
+let geom = null, frames = [], srv = null, srvHist = [], curSrc = null, isFile = true, playerFailed = false;
+let serverPaused = false, mediaT = null;
+$("viewSel").value = viewMode;
+$("viewSel").addEventListener("change", () => {
+  viewMode = $("viewSel").value; localStorage.setItem("viewMode", viewMode); showMode(true); $("viewSel").blur();
+});
+
+function setImg(url, force) {
+  const want = url || "";
+  if (!force && video.dataset.src === want) return;
+  video.dataset.src = want;
+  video.src = url ? url + (url.includes("?") ? "&" : "?") + "t=" + Date.now() : BLANK;  // BLANK 로 바꾸면 스트림 연결이 끊김
+}
+function showMode(force) {
+  if (editing) return;
+  const model = viewMode === "model", dbg = viewMode === "debug" || model;  // 둘 다 서버가 그린 화면
+  const usePlayer = !dbg && isFile && !playerFailed && !!curSrc;
+  live.hidden = dbg; player.hidden = !usePlayer; video.hidden = usePlayer;
+  video.classList.toggle("pixel", model);
+  if (dbg) {
+    setImg(model ? "/stream?model=1" : "/stream", force);
+    if (player.dataset.src) { player.pause(); player.removeAttribute("src"); player.dataset.src = ""; player.load(); }
+  }
+  else if (usePlayer) {
+    setImg(null, force);
+    const want = "/video/" + encodeURI(curSrc);
+    if (player.dataset.src !== want) { player.dataset.src = want; player.src = want; mediaT = null; }
+  } else {
+    setImg(curSrc ? "/stream?raw=1" : null, force);
+    if (player.dataset.src) { player.pause(); player.removeAttribute("src"); player.dataset.src = ""; player.load(); }
+  }
+  $("modeBadge").hidden = false;
+  $("modeBadge").textContent = model ? "모델 입력 · 모델이 실제로 받은 이미지(여백 포함, 3배 확대) · 초록 = 추적된 검출, 회색 = 추적에 안 쓰인 검출"
+    : dbg ? "디버그 · 모델이 보는 해상도로 줄인 화면(3배 확대) + 서버가 그린 추적 결과"
+    : usePlayer ? `보기 · 원본 영상 · 오버레이 맞춤을 위해 ${VIEW_DELAY}초 늦게 표시`
+    : "보기 · 원본 프레임 + 오버레이";
+}
+player.addEventListener("error", () => { if (player.dataset.src) { playerFailed = true; showMode(true); } });
+
+// 추적 데이터 (처리한 프레임마다 1개)
+function connectTracks() {
+  const es = new EventSource("/api/tracks");
+  es.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "geom") {
+      geom = m;
+      if (m.src !== curSrc || m.is_file !== isFile) { curSrc = m.src; isFile = m.is_file; playerFailed = false; frames = []; showMode(); }
+    } else onFrame(m);
+  };
+}
+function onFrame(m) {
+  const now = performance.now() / 1000;
+  if (!srv || m.run !== srv.run || m.src !== srv.src || m.t < srv.t - 1e-3) { frames = []; srvHist = []; }
+  srv = { t: m.t, wall: now, run: m.run, src: m.src };
+  srvHist.push([now, m.t]);
+  while (srvHist.length > 2 && now - srvHist[0][0] > 3) srvHist.shift();
+  frames.push(m);
+  while (frames.length && frames[0].t < m.t - 8) frames.shift();
+}
+function srvRate() {  // 서버가 영상을 처리하는 속도 (영상 초 / 실제 초)
+  if (srvHist.length < 2) return 1;
+  const [w0, t0] = srvHist[0], [w1, t1] = srvHist[srvHist.length - 1];
+  return w1 - w0 > 0.3 ? Math.max(0, Math.min(3, (t1 - t0) / (w1 - w0))) : 1;
+}
+// 원본 재생을 서버 처리 시각 - VIEW_DELAY 에 맞춤
+setInterval(() => {
+  if (editing || player.hidden || !srv || !player.dataset.src) return;
+  const stale = performance.now() / 1000 - srv.wall, rate = srvRate();
+  const badge = msg => { $("modeBadge").textContent = `보기 · 원본 영상 · ${msg}`; };
+  if (serverPaused || stale > 1.5) {  // 처리가 멈추면 화면도 멈춤
+    if (!player.paused) player.pause();
+    badge(serverPaused ? "처리 일시정지 → 화면도 정지" : "처리 결과 대기 중 → 화면 정지"); return;
+  }
+  const target = srv.t + Math.min(stale, 0.4) * rate - VIEW_DELAY;
+  if (target < 0) { if (!player.paused) player.pause(); return; }
+  const diff = player.currentTime - target;   // + 면 화면이 처리보다 앞섬
+  if (Math.abs(diff) > 1.0) { player.currentTime = target; player.playbackRate = Math.max(0.0625, rate || 1); }
+  else {
+    // 처리 속도에 맞추고, 남은 어긋남은 1초에 걸쳐 메움. 너무 느리면 잠깐 멈췄다가 따라감
+    const want = (rate || 1) * (1 - diff);
+    if (want < 0.0625) { if (!player.paused) player.pause(); badge(`처리 속도 x${rate.toFixed(2)}에 맞춰 대기`); return; }
+    player.playbackRate = Math.min(2.5, want);
+  }
+  if (player.paused) player.play().catch(() => {});
+  badge(`처리 속도에 맞춰 x${player.playbackRate.toFixed(2)} 재생 · 처리보다 ${(-diff + VIEW_DELAY).toFixed(1)}초 늦게 표시`);
+}, 200);
+if (player.requestVideoFrameCallback) {  // 실제로 화면에 나온 프레임의 영상 시각
+  const onVF = (now, md) => { mediaT = md.mediaTime; player.requestVideoFrameCallback(onVF); };
+  player.requestVideoFrameCallback(onVF);
+  player.addEventListener("seeking", () => { mediaT = null; });
+}
+
+function frameIndexAt(t) {  // t 이하인 마지막 프레임
+  let lo = 0, hi = frames.length - 1, r = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (frames[mid].t <= t + 1e-4) { r = mid; lo = mid + 1; } else hi = mid - 1; }
+  return r;
+}
+function renderLoop() {
+  try { drawLive(); } catch (e) { console.error(e); }
+  requestAnimationFrame(renderLoop);
+}
+function fitCanvas(c, W, H) { if (c.width !== W || c.height !== H) { c.width = W; c.height = H; return true; } return false; }
+function strokePath(c, P, pts, color, width, close) {
+  c.beginPath(); pts.map(P).forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]));
+  if (close) c.closePath();
+  c.strokeStyle = color; c.lineWidth = width; c.stroke();
+}
+function outlinedText(c, str, x, y, color, font) {  // 어두운 테두리로 어떤 배경에서도 또렷하게
+  c.font = font || FONT; c.lineJoin = "round"; c.lineWidth = 3; c.strokeStyle = "rgba(0,0,0,.75)";
+  c.strokeText(str, x, y); c.fillStyle = color; c.fillText(str, x, y);
+}
+function drawStaticLayer(P, cw, ch) {  // 정적 도형 레이어: 격자, 감지 구역, 구간 속도 선, 카운트 선 — 보정·화면 크기가 바뀔 때만
+  sctx.clearRect(0, 0, cw, ch); sctx.lineCap = "round";
+  let lastLab = null;  // 먼 곳은 2m 간격도 촘촘함 → 앞 글자와 16px 안쪽이면 건너뜀
+  for (const [y, p] of geom.grid) {
+    strokePath(sctx, P, p, "rgba(235,235,235,.45)", 1);
+    const q = P(p[1]);
+    if (y % 2 === 0 && (!lastLab || Math.abs(q[1] - lastLab) >= 16)) {  // 선은 1m, 글자는 2m 마다
+      outlinedText(sctx, `${y}m`, q[0] + 6, q[1] + 5, "#f4f4f4", '700 13px system-ui, "NanumGothic", sans-serif'); lastLab = q[1];
+    }
+  }
+  strokePath(sctx, P, geom.zone, "#ffd400", 2, true);
+  for (const [n, p] of geom.speed) { strokePath(sctx, P, p, "#ff50ff", 2); const q = P(p[0]); outlinedText(sctx, n, q[0] - 18, q[1] + 5, "#ff50ff", '700 14px system-ui, sans-serif'); }
+  if (geom.line && geom.line.length) strokePath(sctx, P, geom.line, "#00e5ff", 3);  // 구역 감시 팩은 카운트 선 없음
+  staticDraws++;
+}
+function drawLive() {
+  const dpr = window.devicePixelRatio || 1, cw = stage.clientWidth, ch = stage.clientHeight;
+  const W = Math.round(cw * dpr), H = Math.round(ch * dpr);
+  if ([live, roiL, statL].map(c => fitCanvas(c, W, H)).some(Boolean)) staticKey = null;  // 크기가 바뀌면 캔버스가 지워짐
+  for (const c of [lctx, rctx, sctx]) c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  lctx.clearRect(0, 0, cw, ch); rctx.clearRect(0, 0, cw, ch);
+  const show = !(editing || viewMode !== "view" || !geom || live.hidden);
+  roiL.hidden = statL.hidden = !show;
+  if (!show) return;
+  const sx = cw / geom.w, sy = ch / geom.h, P = p => [p[0] * sx, p[1] * sy];
+  const line = (pts, color, width, close) => strokePath(lctx, P, pts, color, width, close);
+  if (geom !== staticGeom) {  // 서버가 geom 을 새로 보내도 내용이 같으면 다시 안 그림
+    const j = JSON.stringify(geom);
+    if (j !== staticJson) { staticJson = j; staticKey = null; }
+    staticGeom = geom;
+  }
+  if (staticKey !== `${W}x${H}`) { drawStaticLayer(P, cw, ch); staticKey = `${W}x${H}`; }
+  drawRoi(P, cw, ch);  // 구역 강조 레이어 (영상 프레임에 감마를 거므로 매 프레임)
+  lctx.lineCap = "round";
+
+  // 시각: 원본 재생 중이면 화면에 나온 프레임의 시각, 아니면 가장 최근 처리 결과
+  const usePlayer = !player.hidden && !!player.dataset.src;
+  const tq = usePlayer ? (mediaT != null && !player.seeking ? mediaT : player.currentTime) : (frames.length ? frames[frames.length - 1].t : null);
+  if (tq == null) return;
+  const i = frameIndexAt(tq);
+  if (i < 0 || tq - frames[i].t > 0.6) return;
+  const a = frames[i], b = usePlayer && i + 1 < frames.length && frames[i + 1].t - a.t < 0.6 ? frames[i + 1] : null;
+  const f = b ? (tq - a.t) / (b.t - a.t) : 0;
+  const lerp = (u, v) => u.map((x, k) => x + (v[k] - x) * f);
+  // 멀리 있는 차는 한두 번 검출이 빠지기도 함 → 0.3초 안에 보였던 차는 마지막 위치로 유지 (깜빡임 방지, 표시 전용)
+  const shown = new Set(a.objs.map(o => o.id)), held = [];
+  for (let k = i - 1; k >= 0 && frames[k].t >= tq - 0.3; k--)
+    for (const o of frames[k].objs) if (!shown.has(o.id)) { shown.add(o.id); held.push(o); }
+  for (const o of [...a.objs, ...held]) {
+    const ob = b && b.objs.find(x => x.id === o.id), box = ob ? lerp(o.b, ob.b) : o.b;
+    const [x1, y1] = P([box[0], box[1]]), [x2, y2] = P([box[2], box[3]]);
+    // 멈춘 차는 방향보다 상태가 중요 → 정차 빨강, 주차 보라
+    const color = o.st === "halt" ? "#ff9db0" : o.st === "stopped" ? "#ff5a5a" : o.st === "parked" ? "#b98cff"
+      : o.dir === "approach" ? "#50dc50" : o.dir === "away" ? "#ff8c00" : o.dir === "alert" ? "#ff3b3b" : "#6fa8ff";  // 방향 판단 중: 연한 파랑 (흰색은 감마가 안 먹음)
+    const lines = labelLines(o, !o.in);
+    if (!o.in) {  // 구역 밖: 같은 정보를 보여주되 점선·반투명, 속도는 보정 범위 밖이라 '≈'(어림값)
+      lctx.globalAlpha = .75; lctx.setLineDash([6, 4]); lctx.strokeStyle = color; lctx.lineWidth = 1.5;
+      lctx.strokeRect(Math.round(x1) + .5, Math.round(y1) + .5, Math.round(x2 - x1), Math.round(y2 - y1));
+      lctx.setLineDash([]);
+      drawLabel(lines, x1, y1, color, .8);
+      lctx.globalAlpha = 1;
+      continue;
+    }
+    // 궤적: 지난 1.5초 동안의 바닥 중심
+    const tr = [];
+    for (let k = i; k >= 0 && frames[k].t >= tq - 1.5; k--) {
+      const q = frames[k].objs.find(x => x.id === o.id);
+      if (q) tr.unshift([(q.b[0] + q.b[2]) / 2, q.b[3]]);
+    }
+    tr.push([(box[0] + box[2]) / 2, box[3]]);
+    if (tr.length >= 2) { lctx.globalAlpha = .85; line(tr, color, 2); lctx.globalAlpha = 1; }
+    lctx.strokeStyle = color; lctx.lineWidth = 2;
+    lctx.strokeRect(Math.round(x1) + .5, Math.round(y1) + .5, Math.round(x2 - x1), Math.round(y2 - y1));
+    drawLabel(lines, x1, y1, color, 1);
+  }
+}
+const COLOR_KO = { white: "흰색", black: "검정", gray: "회색·은색", red: "빨강", orange: "주황", yellow: "노랑",
+                   green: "초록", blue: "파랑", purple: "보라" };
+const STATE_KO = { moving: "주행", slow: "서행", halt: "일시정지", stopped: "정차", parked: "주차" };
+const dur = s => s >= 60 ? `${Math.floor(s / 60)}분 ${String(s % 60).padStart(2, "0")}초` : `${s}초`;
+const DIR_LABEL = { approach: "순방향", away: "역방향", alert: "경보" };  // 다가옴 = 순방향, 멀어짐 = 역방향
+function labelLines(o, approx) {
+  const head = [`#${o.id}`, COLOR_KO[o.col], CLS[o.cls]].filter(Boolean).join(" ");
+  const parts = DIR_LABEL[o.dir] ? [DIR_LABEL[o.dir]] : [];
+  if (o.st === "halt" || o.st === "stopped" || o.st === "parked") parts.push(`${STATE_KO[o.st]} ${dur(o.still || 0)}`);
+  else {
+    if (o.sp != null) parts.push(`${approx ? "≈" : ""}${Math.round(o.sp)} km/h`);
+    if (o.st) parts.push(STATE_KO[o.st]);
+  }
+  return parts.length ? [head, parts.join(" · ")] : [head];
+}
+function drawLabel(lines, x1, y1, color, alpha) {  // 감마로 밝힌 색 바탕 + 검은 글자 (여러 줄)
+  if (!Array.isArray(lines)) lines = [lines];
+  lctx.font = FONT;
+  const tw = Math.ceil(Math.max(...lines.map(l => lctx.measureText(l).width))), lh = 6 + 16 * lines.length;
+  const lx = Math.round(x1), ly = Math.round(y1) - lh < 0 ? Math.round(y1) : Math.round(y1) - lh;
+  lctx.save(); lctx.shadowColor = "rgba(0,0,0,.55)"; lctx.shadowBlur = 4; lctx.shadowOffsetY = 1;
+  lctx.globalAlpha = alpha * disp.lblAlpha; lctx.fillStyle = gammaColor(color, disp.lblGamma); lctx.beginPath();
+  lctx.roundRect ? lctx.roundRect(lx, ly, tw + 12, lh, 3) : lctx.rect(lx, ly, tw + 12, lh); lctx.fill();
+  lctx.restore(); lctx.globalAlpha = Math.max(alpha, .9); lctx.fillStyle = "#000"; lctx.textBaseline = "middle";
+  lines.forEach((l, k) => { lctx.font = k ? FONT.replace("600", "500") : FONT; lctx.fillText(l, lx + 6, ly + 11 + 16 * k); });
+  lctx.textBaseline = "alphabetic"; lctx.globalAlpha = 1;
+}
+
+// ---------- 표시 설정 (감마·투명도, 브라우저에 저장) ----------
+const DISP_DEFAULT = { roiGamma: 1.4, roiFill: 0.12, lblGamma: 1.3, lblAlpha: 0.92 };
+let disp = { ...DISP_DEFAULT, ...JSON.parse(localStorage.getItem("disp") || "{}") };
+const DISP_IDS = { roiGamma: "RoiGamma", roiFill: "RoiFill", lblGamma: "LblGamma", lblAlpha: "LblAlpha" };
+function applyDisp() {
+  for (const [k, id] of Object.entries(DISP_IDS)) { $("d" + id).value = disp[k]; $("v" + id).textContent = (+disp[k]).toFixed(2); }
+  // 감마 γ: 출력 = 입력^(1/γ) → γ>1 이면 어두운 부분이 밝아짐
+  document.querySelectorAll("#roiGamma feFuncR, #roiGamma feFuncG, #roiGamma feFuncB")
+    .forEach(f => f.setAttribute("exponent", (1 / disp.roiGamma).toFixed(3)));
+  localStorage.setItem("disp", JSON.stringify(disp));
+}
+for (const [k, id] of Object.entries(DISP_IDS)) $("d" + id).addEventListener("input", e => { disp[k] = +e.target.value; applyDisp(); });
+$("dReset").onclick = () => { disp = { ...DISP_DEFAULT }; applyDisp(); };
+applyDisp();
+const _gc = {};
+function gammaColor(hex, g) {  // "#rrggbb" 에 감마 적용 (밝고 선명하게)
+  const key = hex + g;
+  if (!_gc[key]) {
+    const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => Math.round(255 * Math.pow(v, 1 / g)));
+    _gc[key] = `rgb(${c.join(",")})`;
+  }
+  return _gc[key];
+}
+function drawRoi(P, cw, ch) {  // 구역 강조 레이어: 감지 구역 안쪽만 감마로 밝히고 반투명 색을 깔아 강조
+  const poly = geom.zone.map(P), c = rctx;
+  c.save(); c.beginPath(); poly.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); c.clip();
+  const src = !player.hidden ? player : video;
+  if (disp.roiGamma > 1.001 && (src === player ? player.readyState >= 2 : video.complete && video.naturalWidth > 1)) {
+    try { c.filter = "url(#roiGamma)"; c.drawImage(src, 0, 0, cw, ch); } catch (e) { /* 그릴 수 없는 프레임 */ }
+    c.filter = "none";
+  }
+  if (disp.roiFill > 0) { c.globalAlpha = disp.roiFill; c.fillStyle = "#ffd400"; c.fillRect(0, 0, cw, ch); c.globalAlpha = 1; }
+  c.restore();
+}
+
+// ---------- 영상 선택 ----------
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+let sources = [], srcChangedAt = 0;
+async function loadSources() {
+  const [o, c] = await Promise.all([(await fetch("/api/options")).json(), (await fetch("/api/config")).json()]);
+  sources = o.sources;
+  $("srcSel").innerHTML = sources.map(v =>
+    `<option value="${v.path}">${v.path} · ${v.duration ? mmss(v.duration) : "?"} · ${v.w}×${v.h} · ${v.size_mb}MB</option>`).join("");
+  if (!sources.some(v => v.path === c.source)) {  // 카메라 번호·실시간 CCTV 등 파일 목록에 없는 소스
+    const opt = document.createElement("option");
+    opt.value = c.source;
+    opt.textContent = c.source.startsWith("cctv:") ? "실시간 CCTV · " + c.source.split(":").slice(2).join(":") : c.source;
+    $("srcSel").prepend(opt);
+  }
+  $("srcSel").value = c.source;
+  $("srcSel").dataset.prev = c.source;
+}
+$("srcSel").addEventListener("change", async () => {
+  const sel = $("srcSel"), prev = sources.find(v => v.path === sel.dataset.prev), next = sources.find(v => v.path === sel.value);
+  const r = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify({ source: sel.value }) });
+  if (!r.ok) { $("srcWarn").textContent = (await r.json()).error || "영상 변경 실패"; sel.value = sel.dataset.prev; return; }
+  sel.dataset.prev = sel.value; srcChangedAt = Date.now();
+  $("srcWarn").textContent = "";  // 보정 상태 경고는 poll() 이 서버 값으로 갱신
+  sel.blur();
+});
+
+// ---------- 실시간 CCTV 검색 ----------
+let cctvItems = [], cctvTimer = null;
+$("cctvQ").addEventListener("input", () => {
+  const q = $("cctvQ").value.trim();
+  const hit = cctvItems.find(it => it.name === q);
+  if (hit) return selectCctv(hit);           // 목록에서 고름
+  clearTimeout(cctvTimer);
+  cctvTimer = setTimeout(async () => {
+    const r = await (await fetch("/api/cctv?q=" + encodeURIComponent(q))).json();
+    cctvItems = r.items;
+    const dl = $("cctvList"); dl.replaceChildren();
+    for (const it of r.items) { const o = document.createElement("option"); o.value = it.name; o.label = it.road; dl.append(o); }
+    $("srcWarn").textContent = r.error ? `CCTV 목록 오류: ${r.error}` : q && !r.total ? "검색된 CCTV가 없어요" : "";
+  }, 250);
+});
+async function selectCctv(it) {
+  const r = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify({ source: it.source }) });
+  if (!r.ok) { $("srcWarn").textContent = (await r.json()).error || "CCTV 연결 실패"; return; }
+  $("cctvQ").value = ""; $("cctvQ").blur(); srcChangedAt = Date.now();
+  await loadSources();
+}
+
+// ---------- 정확도 (F1) ----------
+const pct = v => v == null ? "-" : `${(v * 100).toFixed(1)}%`;
+function renderAccuracy(a, now) {
+  $("accNone").hidden = !!a; $("accBody").hidden = !a;
+  if (!a) return;
+  $("accF1").textContent = a.gt || a.pred ? pct(a.f1) : "-";
+  $("accF1").style.color = a.f1 == null ? "" : a.f1 >= 0.95 ? "var(--green)" : a.f1 >= 0.85 ? "var(--orange)" : "#ff6b6b";
+  $("accP").textContent = a.pred ? `${pct(a.precision)} (${a.tp}/${a.pred})` : "-";
+  $("accR").textContent = a.gt ? `${pct(a.recall)} (${a.tp}/${a.gt})` : "-";
+  $("accMiss").textContent = a.missed.length ? `${a.missed.length}대 (${a.missed.map(mmss).join(", ")})` : "0";
+  $("accExtra").textContent = `${a.extra.length} / ${a.wrong_dir}`;
+  $("accHint").textContent = `지금까지 지나간 정답 ${a.gt}대 / 전체 ${a.total_gt}대 기준 (${a.file}). ` +
+    "F1 = 2·정밀도·재현율 / (정밀도+재현율). 같은 방향으로 ±1.5초 안에 통과하면 맞음으로 쳐요. 영상이 끝나면 처음부터 다시 집계해요.";
+}
+
+// ---------- 지연 ----------
+const LAT_ROWS = [["read", "읽기·디코딩"], ["infer", "추론·트래킹 / 칼만 예측"], ["analyze", "속도·카운트 계산"],
+                  ["draw", "그리기"], ["encode", "축소·JPEG 인코딩"], ["total", "합계"]];
+function renderLatency(L) {
+  const f = (k, s) => L[k] ? L[k][s].toFixed(1) : "-";
+  $("latBody").innerHTML = LAT_ROWS.map(([s, name]) =>
+    `<tr class="${s === "total" ? "sum" : ""}"><td>${name}</td><td>${f("det", s)}</td><td>${f("pred", s)}</td></tr>`).join("");
+  $("latAvg").textContent = L.avg != null ? `${L.avg} ms` : "-";
+  $("latP95").textContent = L.p95 != null ? `${L.p95} / ${L.max} ms` : "-";
+}
+
+// ---------- 시스템 정보 (1초) ----------
+const level = (v, warn, bad) => v >= bad ? "#ff6b6b" : v >= warn ? "#ffb02e" : "var(--green)";
+async function pollSystem() {
+  try {
+    const s = await (await fetch("/api/system")).json();
+    if (s.cpu != null) {
+      $("sTime").textContent = s.time;
+      $("sCpu").textContent = `${s.cpu.toFixed(0)}%`;
+      $("bCpu").style.width = `${s.cpu}%`; $("bCpu").style.background = level(s.cpu, 70, 90);
+      $("sCores").innerHTML = s.cores.map(c => `<div title="${c}%"><i style="width:${c}%"></i></div>`).join("");
+      $("sMem").textContent = `${(s.mem_used / 1024).toFixed(1)}/${(s.mem_total / 1024).toFixed(1)} GB`;
+      $("bMem").style.width = `${s.mem_pct}%`; $("bMem").style.background = level(s.mem_pct, 75, 90);
+      $("sTemp").textContent = s.temp == null ? "-" : `${s.temp.toFixed(1)} °C`;
+      $("sTemp").className = s.temp >= 80 ? "warn" : "";
+      $("sFreq").textContent = s.freq == null ? "-" : `${s.freq} MHz`;
+      $("sLoad").textContent = s.load.join(" / ");
+      $("sProc").textContent = `CPU ${s.proc_cpu}% · ${s.proc_mem} MB`;
+      const now = s.throttled_now, past = s.throttled_past;
+      $("sThrottle").innerHTML = now.length ? `<span class="warn">⚠ 지금: ${now.join(", ")}</span>`
+        : past.length ? `부팅 후 발생: ${past.join(", ")}` : "전원·온도 정상";
+    }
+  } catch (e) { /* 서버 연결 끊김은 poll() 에서 표시 */ }
+  setTimeout(pollSystem, 1000);
+}
+
+// ---------- 호모그래피 (도로 m → 이미지 px) ----------
+function homography(src, dst) {           // src, dst: 4점씩, src → dst
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i], [u, v] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+  }
+  for (let c = 0; c < 8; c++) {           // 가우스 소거
+    let p = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
+    if (Math.abs(A[c][c]) < 1e-12) return null;
+    for (let r = 0; r < 8; r++) if (r !== c) {
+      const f = A[r][c] / A[c][c];
+      for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k];
+      b[r] -= f * b[c];
+    }
+  }
+  const h = b.map((v, i) => v / A[i][i]);
+  return ([x, y]) => { const w = h[6] * x + h[7] * y + 1;
+    return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]; };
+}
+
+// ---------- 편집 화면 그리기 ----------
+function scale() { return canvas.width / imgW; }
+function resizeCanvas() {
+  canvas.width = video.clientWidth; canvas.height = video.clientHeight; draw();
+}
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!editing) return;
+  const s = scale(), P = p => [p[0] * s, p[1] * s];
+  const W = +$("fW").value, L = +$("fL").value;
+  const near = +$("fNear").value, far = +$("fFar").value, line = +$("fLine").value;
+
+  if (pts.length === 4 && W > 0 && L > 0) {
+    const H = homography([[0, 0], [W, 0], [W, L], [0, L]], pts);
+    if (H) {
+      const poly = (arr, stroke, width, fill) => {
+        ctx.beginPath(); arr.map(H).map(P).forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q));
+        if (fill) { ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+        ctx.strokeStyle = stroke; ctx.lineWidth = width; ctx.stroke();
+      };
+      const usePoly = zoneMode === "poly" && zpoly && zpoly.length >= 3;
+      const Hr = usePoly ? homography(pts, [[0, 0], [W, 0], [W, L], [0, L]]) : null;  // 화면 → 도로(m)
+      const zr = Hr ? zpoly.map(Hr) : null;
+      const span = ym => {  // 도로 가로선 y=ym 이 구역과 겹치는 범위
+        if (!zr) return [0, W];
+        const xs = [];
+        zr.forEach((a, i) => { const b = zr[(i + 1) % zr.length];
+          if (a[1] !== b[1] && (a[1] - ym) * (b[1] - ym) <= 0) xs.push(a[0] + (ym - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); });
+        return xs.length ? [Math.min(...xs), Math.max(...xs)] : null;
+      };
+      const [g0, g1] = zr ? [Math.min(...zr.map(q => q[1])), Math.max(...zr.map(q => q[1]))] : [near, far];
+      let lastLab = null;
+      if ($("fGrid").checked) for (let y = Math.ceil(g0); y <= Math.floor(g1); y++) {
+        const sp = span(y); if (!sp) continue;
+        poly([[sp[0], y], [sp[1], y]], "rgba(220,220,220,.7)", 1);
+        const q = P(H([sp[1], y]));
+        if (y % 2 === 0 && (lastLab == null || Math.abs(q[1] - lastLab) >= 16)) { outlinedText(ctx, `${y}m`, q[0] + 6, q[1] + 5, "#f4f4f4", '700 13px system-ui, "NanumGothic", sans-serif'); lastLab = q[1]; }
+      }
+      if (!usePoly && far > near) poly([[0, near], [W, near], [W, far], [0, far]], "#ffd400", 2, "rgba(255,212,0,.12)");
+      const spanLine = (ym, color, width, label) => {
+        const sp = span(ym);
+        if (!sp) { if (label) $("zoneInfo").textContent = `⚠ ${label} 선(${ym}m)이 구역과 안 겹쳐요`; return; }
+        poly([[sp[0], ym], [sp[1], ym]], color, width);
+        if (label && label.length === 1) { const q = P(H([sp[0], ym])); ctx.fillStyle = color; ctx.font = "bold 13px system-ui"; ctx.fillText(label, q[0] - 18, q[1] + 5); }
+      };
+      if (usePoly) $("zoneInfo").textContent = `점 ${zpoly.length}개 · 구역 길이 약 ${r1(g0)}m ~ ${r1(g1)}m`;
+      [["A", +$("fSpA").value], ["B", +$("fSpB").value]].forEach(([n, ym]) => spanLine(ym, "#ff50ff", 2, n));
+      spanLine(line, "#00e5ff", 3, "카운트");
+    }
+  }
+  // 다각형 구역과 점
+  if (zoneMode === "poly" && zpoly && zpoly.length) {
+    const Z = zpoly.map(P);
+    ctx.beginPath(); Z.forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q));
+    if (Z.length >= 3) { ctx.closePath(); ctx.fillStyle = "rgba(255,212,0,.14)"; ctx.fill(); }
+    ctx.strokeStyle = "#ffd400"; ctx.lineWidth = 2; ctx.stroke();
+    Z.forEach(q => { ctx.beginPath(); ctx.arc(q[0], q[1], 6, 0, 7); ctx.fillStyle = "#ffd400"; ctx.fill();
+                     ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke(); });
+  }
+  // 보정 사각형과 점
+  ctx.setLineDash([6, 4]); ctx.strokeStyle = "#ff4fd8"; ctx.lineWidth = 2; ctx.beginPath();
+  pts.map(P).forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q));
+  if (pts.length === 4) ctx.closePath();
+  ctx.stroke(); ctx.setLineDash([]);
+  pts.map(P).forEach((q, i) => {
+    ctx.beginPath(); ctx.arc(q[0], q[1], 9, 0, 7); ctx.fillStyle = "#ff4fd8"; ctx.fill();
+    ctx.fillStyle = "#000"; ctx.font = "bold 12px system-ui"; ctx.fillText(i + 1, q[0] - 4, q[1] + 4);
+  });
+}
+
+// ---------- 자동(카메라 설치값) / 수동(점 4개) 보정 ----------
+let calMode = "manual";
+const AUTO_IDS = ["aH", "aTilt", "aFov", "aPan", "aRoll", "aOffset", "aStart"];
+const r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
+function camParams() {  // 화면 입력값 → 계산용 (하향 각도는 수평 기준으로 통일)
+  const t = +$("aTilt").value;
+  return { height: +$("aH").value, tilt: $("aTiltRef").value === "v" ? 90 - t : t, hfov: +$("aFov").value,
+           pan: +$("aPan").value, roll: +$("aRoll").value, offset: +$("aOffset").value, start: +$("aStart").value };
+}
+function setCamFields(e) {  // e.tilt 는 수평 기준
+  $("aH").value = r2(e.height); $("aFov").value = r1(e.hfov); $("aPan").value = r1(e.pan);
+  $("aRoll").value = r1(e.roll); $("aOffset").value = r2(e.offset); $("aStart").value = r2(e.start);
+  $("aTilt").value = r1($("aTiltRef").value === "v" ? 90 - e.tilt : e.tilt);
+}
+function setMode(m) {
+  calMode = m;
+  document.querySelectorAll("#modeSeg button").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
+  $("autoBox").hidden = m !== "auto"; $("manualBox").hidden = m === "auto"; $("estRow").hidden = m === "auto";
+  $("btnRepick").hidden = m === "auto";
+  $("lblW").textContent = m === "auto" ? "도로 폭 (m)" : "①↔② 실제 폭 (m)";
+  $("lblL").textContent = m === "auto" ? "기준 사각형 길이 (m)" : "②↔③ 실제 길이 (m)";
+  recompute(); draw();
+}
+function recompute() {
+  if (calMode !== "auto" || !editing) return;
+  const p = camParams(), W = +$("fW").value, L = +$("fL").value;
+  if (!(p.height > 0 && p.hfov > 0 && W > 0 && L > 0)) { $("autoInfo").textContent = "값을 확인해 주세요"; return; }
+  const q = CamModel.rectPoints(p, imgW, imgH, W, L), v = CamModel.visible(CamModel.camera(p, imgW, imgH));
+  const sens = CamModel.tiltSensitivity(p, p.start + L / 2);
+  const parts = [];
+  if (v.near != null) parts.push(`화면에 보이는 바닥: 카메라 아래 ${r1(v.near)}m ~ ${v.far != null ? r1(v.far) + "m" : "수평선"}` +
+                                 (v.widthNear ? `, 화면 아래쪽 폭 약 ${r1(v.widthNear)}m` : ""));
+  else parts.push("⚠ 화면 아래쪽에 바닥이 안 보여요. 하향 각도·기준을 확인해 주세요.");
+  if (sens) parts.push(`하향 각도 1° 오차 → 기준 사각형 거리 약 ${r1(sens)}% 오차`);
+  if (!q) parts.push("⚠ 기준 사각형이 카메라 뒤쪽이에요");
+  $("autoInfo").textContent = parts.join(" · ");
+  if (q) pts = q;
+}
+document.querySelectorAll("#modeSeg button").forEach(b => b.onclick = () => {
+  if (b.dataset.mode === "auto" && calMode !== "auto" && !$("aH").value) estimateFromPoints(false);
+  setMode(b.dataset.mode);
+});
+function estimateFromPoints(switchMode = true) {
+  const e = pts.length === 4 ? CamModel.estimate(pts, +$("fW").value, +$("fL").value, imgW, imgH) : null;
+  if (!e) { $("err").textContent = "지금 점으로는 설치값을 추정할 수 없어요"; return; }
+  setCamFields(e);
+  $("err").textContent = `추정 완료: 높이 ${r2(e.height)}m, 하향 ${r1(e.tilt)}°(수평 기준), 화각 ${r1(e.hfov)}° · 점 오차 평균 ${r1(e.error_px)}px`;
+  if (switchMode) setMode("auto");
+}
+$("btnEstimate").onclick = () => estimateFromPoints(true);
+$("btnFitView").onclick = () => {
+  const v = CamModel.visible(CamModel.camera(camParams(), imgW, imgH));
+  if (v.near == null || v.far == null) { $("err").textContent = "보이는 범위를 계산할 수 없어요"; return; }
+  const start = Math.ceil(v.near * 2) / 2, len = Math.floor((v.far - start) * 2) / 2;
+  if (len <= 0) { $("err").textContent = "보이는 바닥 범위가 너무 짧아요"; return; }
+  $("aStart").value = start; $("fL").value = len; recompute(); draw();
+};
+$("aTiltRef").addEventListener("change", () => { $("aTilt").value = r1(90 - +$("aTilt").value); recompute(); draw(); });
+[...AUTO_IDS, "fW", "fL"].forEach(id => $(id).addEventListener("input", () => { recompute(); draw(); }));
+
+// ---------- 구역 모양: 사각형 / 다각형 ----------
+function setZoneMode(m) {
+  zoneMode = m;
+  document.querySelectorAll("#zoneSeg button").forEach(b => b.classList.toggle("on", b.dataset.z === m));
+  $("zoneRectBox").hidden = m !== "rect"; $("zonePolyBox").hidden = m !== "poly";
+  if (m === "poly" && !zpoly) zpoly = rectZonePoly();
+  draw();
+}
+function rectZonePoly() {  // 지금 사각형 구역(여유 0.5m 포함)을 화면 점 4개로
+  const W = +$("fW").value, L = +$("fL").value, n = +$("fNear").value, f = +$("fFar").value, m = 0.5;
+  if (pts.length !== 4 || !(W > 0 && L > 0)) return [];
+  const H = homography([[0, 0], [W, 0], [W, L], [0, L]], pts);
+  return H ? [[-m, n], [W + m, n], [W + m, f], [-m, f]].map(H).map(q => [Math.round(q[0]), Math.round(q[1])]) : [];
+}
+document.querySelectorAll("#zoneSeg button").forEach(b => b.onclick = () => setZoneMode(b.dataset.z));
+$("btnZoneNew").onclick = () => { zpoly = []; draw(); };
+$("btnZoneFromRect").onclick = () => { zpoly = rectZonePoly(); draw(); };
+function segDist(p, a, b) {  // 점 p 와 선분 ab 의 거리
+  const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+  const t = L2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+canvas.addEventListener("contextmenu", ev => {  // 다각형 점 지우기
+  if (!editing || zoneMode !== "poly" || !zpoly) return;
+  const p = toImg(ev), tol = 14 * imgW / canvas.getBoundingClientRect().width;
+  const k = zpoly.findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < tol);
+  if (k >= 0) { ev.preventDefault(); zpoly.splice(k, 1); draw(); }
+});
+
+// ---------- 마우스/터치 ----------
+function toImg(ev) {
+  const r = canvas.getBoundingClientRect(), s = imgW / r.width;
+  return [Math.round((ev.clientX - r.left) * s), Math.round((ev.clientY - r.top) * s)];
+}
+canvas.addEventListener("pointerdown", ev => {
+  if (!editing || ev.button === 2) return;
+  const p = toImg(ev), tol = 14 * imgW / canvas.getBoundingClientRect().width;
+  if (zoneMode === "poly" && zpoly) {  // 구역 점이 보정점보다 우선 (끌기 → 선분 위 클릭은 점 추가 → 그리는 중이면 이어 찍기)
+    dragZ = zpoly.findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < tol);
+    if (dragZ < 0 && zpoly.length >= 3) {
+      const e = zpoly.findIndex((a, i) => segDist(p, a, zpoly[(i + 1) % zpoly.length]) < tol * 0.7);
+      if (e >= 0) { zpoly.splice(e + 1, 0, p); dragZ = e + 1; }
+    }
+    if (dragZ < 0 && zpoly.length < 3) { zpoly.push(p); draw(); return; }
+    if (dragZ >= 0) { canvas.setPointerCapture(ev.pointerId); draw(); return; }
+  }
+  if (calMode === "auto") return;
+  drag = pts.findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < tol);
+  if (drag < 0 && pts.length < 4) { pts.push(p); draw(); }
+  if (drag >= 0) canvas.setPointerCapture(ev.pointerId);
+});
+canvas.addEventListener("pointermove", ev => {
+  if (dragZ >= 0) {
+    const p = toImg(ev);
+    zpoly[dragZ] = [Math.max(0, Math.min(imgW, p[0])), Math.max(0, Math.min(imgH, p[1]))]; draw(); return;
+  }
+  if (drag < 0) return;
+  const p = toImg(ev);
+  pts[drag] = [Math.max(0, Math.min(imgW, p[0])), Math.max(0, Math.min(imgH, p[1]))]; draw();
+});
+canvas.addEventListener("pointerup", () => { drag = -1; dragZ = -1; });
+
+// ---------- 편집 모드 ----------
+async function loadOptions(c) {
+  const o = await (await fetch("/api/options")).json();
+  $("fModel").innerHTML = o.models.map(m =>
+    `<option value="${m.path}" ${m.path === c.model ? "selected" : ""}>${m.path} (${m.imgsz ?? "?"})</option>`).join("");
+  packList = o.packs || [];
+  $("fPack").innerHTML = packList.map(p =>
+    `<option value="${p.name}" ${p.name === (c.pack || "traffic") ? "selected" : ""} ${p.ready || p.name === c.pack ? "" : "disabled"}>` +
+    `${p.title}${p.ready ? "" : " — 사용 불가"}</option>`).join("");
+  showPackInfo();
+  $("fTracker").innerHTML = o.trackers.map(t =>
+    `<option value="${t}" ${t === c.tracker ? "selected" : ""}>${t}</option>`).join("");
+}
+let packList = [];
+function showPackInfo() {
+  const p = packList.find(x => x.name === $("fPack").value);
+  $("packInfo").textContent = !p ? "" : (p.description || "") + (p.problems && p.problems.length ? " ⚠ " + p.problems.join(" / ") : "");
+}
+$("fPack").onchange = () => {  // 팩을 바꾸면 그 팩의 기본 모델로
+  const p = packList.find(x => x.name === $("fPack").value);
+  if (p && p.model && [...$("fModel").options].some(o => o.value === p.model)) $("fModel").value = p.model;
+  showPackInfo();
+};
+async function startEdit() {
+  cfg = await (await fetch("/api/config")).json();
+  await fetch("/api/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"paused":true}' });
+  pts = cfg.calib.points.map(p => [...p]);
+  $("fW").value = cfg.calib.width_m; $("fL").value = cfg.calib.length_m;
+  $("fNear").value = cfg.zone.near_m; $("fFar").value = cfg.zone.far_m; $("fLine").value = cfg.line_m;
+  [$("fSpA").value, $("fSpB").value] = cfg.speed_lines ?? [1, 6];
+  zpoly = cfg.zone.poly && cfg.zone.poly.length >= 3 ? cfg.zone.poly.map(p => [...p]) : null;
+  $("acFov").value = cfg.calib.hfov_hint ?? "";
+  $("fGrid").checked = cfg.show_grid; $("fStride").value = cfg.stride; $("fConf").value = cfg.conf;
+  $("fRealtime").checked = cfg.realtime; $("fDetEvery").value = cfg.det_every; $("fCrop").checked = cfg.infer_crop ?? true;
+  { const v = (cfg.infer_filter || []).join(","); const sel = $("fFilter");
+    if (![...sel.options].some(o => o.value === v)) sel.add(new Option(v, v));  // 목록에 없는 조합(설정 파일에서 직접 지정)도 표시
+    sel.value = v; }
+  $("fStreamW").value = String(cfg.stream_width ?? 1280); $("fJpegQ").value = cfg.jpeg_quality ?? 80; $("fThreads").value = cfg.ncnn_threads ?? 3;
+  await loadOptions(cfg);
+  editing = true; $("err").textContent = "";
+  const cam = cfg.calib.camera;
+  if (cam) {
+    $("aTiltRef").value = cam.tilt_ref || "h";
+    setCamFields({ ...cam, tilt: (cam.tilt_ref === "v" ? 90 - cam.tilt : cam.tilt) });
+  } else { AUTO_IDS.forEach(id => $(id).value = ""); }
+  setMode(cfg.calib.mode === "auto" ? "auto" : "manual");
+  setZoneMode(zpoly ? "poly" : "rect");
+  stage.classList.add("edit"); $("editCard").classList.remove("hidden"); $("editBadge").classList.remove("hidden");
+  player.pause(); player.hidden = true; live.hidden = true; video.hidden = false; $("modeBadge").hidden = true;
+  video.dataset.src = "snap"; video.src = "/snapshot.jpg?" + Date.now();  // 오버레이 없는 정지 화면
+}
+async function endEdit() {
+  editing = false; pts = []; dragZ = -1;
+  stage.classList.remove("edit"); $("editCard").classList.add("hidden"); $("editBadge").classList.add("hidden");
+  await fetch("/api/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"paused":false}' });
+  showMode(true); draw();
+}
+async function apply() {
+  if (pts.length !== 4) { $("err").textContent = "보정점 4개를 모두 찍어 주세요"; return; }
+  if (zoneMode === "poly" && !(zpoly && zpoly.length >= 3)) { $("err").textContent = "구역 다각형 점을 3개 이상 찍어 주세요"; return; }
+  const body = {
+    calib: { points: pts, width_m: +$("fW").value, length_m: +$("fL").value, mode: calMode,
+             hfov_hint: $("acFov").value ? +$("acFov").value : null,
+             camera: $("aH").value ? { ...camParams(), tilt: +$("aTilt").value, tilt_ref: $("aTiltRef").value } : null },
+    zone: { near_m: +$("fNear").value, far_m: +$("fFar").value, poly: zoneMode === "poly" ? zpoly : null },
+    line_m: +$("fLine").value, show_grid: $("fGrid").checked,
+    speed_lines: [+$("fSpA").value, +$("fSpB").value],
+    pack: $("fPack").value, model: $("fModel").value, tracker: $("fTracker").value,
+    stride: +$("fStride").value, det_every: +$("fDetEvery").value, conf: +$("fConf").value,
+    realtime: $("fRealtime").checked, infer_crop: $("fCrop").checked, infer_filter: $("fFilter").value ? $("fFilter").value.split(",") : [], stream_width: +$("fStreamW").value,
+    ncnn_threads: +$("fThreads").value, jpeg_quality: +$("fJpegQ").value,
+  };
+  const r = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { $("err").textContent = (await r.json()).error || "저장 실패"; return; }
+  endEdit();
+}
+
+$("btnAutoCal").onclick = async () => {
+  const b = $("btnAutoCal"), info = $("acInfo");
+  b.disabled = true; info.textContent = "계산 중… (수십 초 걸릴 수 있어요)"; $("err").textContent = "";
+  try {
+    const r = await fetch("/api/autocalib", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ hfov: $("acFov").value ? +$("acFov").value : null }) }), d = await r.json();
+    if (!r.ok) { info.textContent = d.error || "자동 보정 실패"; return; }
+    const res = d.result, i = d.info;
+    pts = res.calib.points.map(p => [...p]);
+    $("fW").value = res.calib.width_m; $("fL").value = res.calib.length_m;
+    $("fNear").value = res.zone.near_m; $("fFar").value = res.zone.far_m; $("fLine").value = res.line_m;
+    [$("fSpA").value, $("fSpB").value] = res.speed_lines;
+    zpoly = res.zone.poly && res.zone.poly.length >= 3 ? res.zone.poly.map(p => [...p]) : null;
+    setMode("manual"); setZoneMode(zpoly ? "poly" : "rect");
+    const lines = [
+      `차량 ${d.cars}대·배경 ${d.frames}장으로 계산 (${i.seconds}초)`,
+      `도로 폭 ${i.width_m}m (승용차 폭 기준, 가장자리: ${i.edges_from}) · 구역 길이 ${i.length_m}m · 카메라 높이 약 ${i.cam_height_m}m`,
+      `차선 ${(i.lines || []).length}줄 (노란선 ${(i.lines || []).filter(l => l.color === "yellow").length}) · 차가 다닌 차로 ${i.n_lanes ?? "?"}개` +
+        ((i.narrow_excluded || []).length ? ` · 차가 못 지나갈 좁은 칸 ${i.narrow_excluded.join("m, ")}m 제외(화단·갓길)` : ""),
+      ...(i.center_line ? [i.center_line] : []),
+      `거리 축척: ${i.f_source} → 화각 ${i.hfov}°`,
+      ...(i.warnings || []).map(w => "⚠ " + w),
+      "확인 후 '적용·저장'을 누르세요. 점을 끌어서 고칠 수도 있어요.",
+    ];
+    info.innerHTML = lines.map(t => t.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c])).join("<br>");
+  } catch (e) { info.textContent = "자동 보정 요청 실패: " + e; }
+  finally { b.disabled = false; }
+};
+$("btnEdit").onclick = () => editing ? endEdit() : startEdit();
+$("btnCancel").onclick = endEdit;
+$("btnApply").onclick = apply;
+$("btnRepick").onclick = () => { pts = []; draw(); };  // 보정점만 다시 찍기 (다각형 구역은 그대로)
+$("btnReset").onclick = () => {  // 누적 카운트는 이 버튼으로만 0 이 됨 (영상 반복·재시작에도 유지)
+  const n = (+$("cApproach").textContent || 0) + (+$("cAway").textContent || 0);
+  if (n > 0 && !confirm(`지금 영상/CCTV 의 누적 카운트 ${n}대를 0으로 초기화할까요?\n(지난 통과 기록은 저장 파일에 남아 있어요)`)) return;
+  fetch("/api/reset", { method: "POST" });
+};
+["fW", "fL", "fNear", "fFar", "fLine", "fSpA", "fSpB", "fGrid"].forEach(id => $(id).addEventListener("input", draw));
+video.addEventListener("load", () => {
+  if (video.dataset.src === "snap" && video.naturalWidth) { imgW = video.naturalWidth; imgH = video.naturalHeight; }
+  recompute(); resizeCanvas();
+});
+new ResizeObserver(resizeCanvas).observe(video);
+connectTracks(); showMode(true); requestAnimationFrame(renderLoop);
+poll();
+pollSystem();
+loadSources();
+</script>
+</body>
+</html>

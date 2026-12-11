@@ -1,0 +1,32 @@
+# 홍수 감시 틀 — 파인튜닝한 홍수 모델을 넣으면 바로 동작하도록 미리 만들어 둔 팩.
+#
+# 넣는 방법
+#   1) 홍수 데이터로 YOLO 를 파인튜닝해서 best.pt 를 만든다 (예: 클래스 water, flooded_car, person)
+#   2) 파이에서 변환:  .venv/bin/python tools/export_model.py 192 320 --weights best.pt --name flood
+#      → models/flood_192x320_ncnn_model/ 이 생김
+#   3) 아래 model, alerts 의 클래스 이름을 내 모델에 맞추고 GUI 에서 '홍수 감시' 팩을 고르면 끝
+#      (서버를 다시 켤 필요 없음. 모델이 없으면 GUI 목록에 '모델 없음' 으로 보이고 고를 수 없어요)
+title: 홍수 감시
+description: 감지 구역(저지대 도로·하천변 등)에 물이 차거나 침수 차량·사람이 보이면 경보를 내요.
+model: flood_192x320_ncnn_model
+analyzer: zone_alert
+classes: auto            # 모델이 아는 클래스 전부 (이름은 모델에 저장돼 있음)
+labels: {water: 물, flooded_car: 침수 차량, person: 사람}
+counters: {enter: 구역 진입, alert: 경보 발생}
+agnostic_nms: false      # 사람이 물 위에 있으면 두 박스가 겹치는 게 정상 → 서로 지우지 않게
+alerts:
+  - name: 침수 감지
+    classes: [water]
+    min_count: 1
+    hold_s: 10           # 물이 10초 넘게 계속 보이면 (물결·반사로 잠깐 잡히는 건 거름)
+    clear_s: 30
+  - name: 침수 차량
+    classes: [flooded_car]
+    min_count: 1
+    hold_s: 3
+    clear_s: 10
+  - name: 침수 구역 내 사람
+    classes: [person]
+    min_count: 1
+    hold_s: 2
+    clear_s: 5

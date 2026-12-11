@@ -1,0 +1,9 @@
+# 프레임 스킵(추론 간격)을 두어도 ID가 덜 끊기도록 조정한 ByteTrack 설정
+# 핵심: 모델 conf를 낮게(0.1) 넘겨서, ByteTrack의 2단계(저신뢰 검출로 기존 트랙 이어붙이기)가 실제로 동작하게 함
+tracker_type: bytetrack
+track_high_thresh: 0.3   # 1단계 매칭에 쓰는 검출 점수
+track_low_thresh: 0.1    # 2단계: 0.1~0.3 점수 검출로 기존 트랙만 이어붙임 (새 트랙은 안 만듦)
+new_track_thresh: 0.4    # 새 ID는 확실한 검출에서만 생성 → 잡음성 ID 감소
+track_buffer: 30         # 놓친 트랙을 유지하는 "추론 횟수" (추론 간격이 길수록 실제 시간도 길어짐)
+match_thresh: 0.9        # IoU 매칭 허용치 완화 (스킵으로 박스 이동이 커져도 매칭)
+fuse_score: True

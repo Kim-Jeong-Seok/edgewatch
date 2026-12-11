@@ -1,0 +1,10 @@
+# 교통량 계수 — 지금까지의 기본 동작. 차가 카운트 선을 지나면 방향별로 세고 속도·차종·색·정차를 판단.
+title: 교통량 계수
+description: 차량이 카운트 선을 지나면 방향별로 세요. 속도·차종·색·정차/주차도 판단해요.
+model: yolo11n_192x320_ncnn_model   # COCO 로 학습된 기본 YOLO11n
+analyzer: line_count
+classes: {2: car, 3: motorcycle, 5: bus, 7: truck}   # 모델 클래스 번호 → 키
+labels: {car: 승용차, motorcycle: 오토바이, bus: 버스, truck: 트럭}
+counters: {approach: 순방향 (다가옴), away: 역방향 (멀어짐)}
+agnostic_nms: true      # 같은 차가 car/truck 로 이중 검출되는 것 방지
+scoring: true           # results/<영상>_gt.csv 가 있으면 F1 채점

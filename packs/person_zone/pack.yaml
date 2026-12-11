@@ -1,0 +1,15 @@
+# 구역 감시 예시 — 같은 기본 모델(COCO)에서 '사람'만 받아, 감지 구역에 사람이 들어오면 경보.
+# 모델은 그대로, 팩만 바꿔서 용도가 바뀌는 걸 보여 주는 예시예요 (도로 위 보행자, 출입 금지 구역 등).
+title: 구역 감시 (사람)
+description: 감지 구역 안에 사람이 2초 넘게 있으면 경보를 내요.
+model: yolo11n_192x320_ncnn_model
+analyzer: zone_alert
+classes: [person]                    # 모델이 아는 이름으로 골라도 됨
+labels: {person: 사람}
+counters: {enter: 구역 진입, alert: 경보 발생}
+alerts:
+  - name: 구역 내 사람
+    classes: [person]
+    min_count: 1       # 1명 이상
+    hold_s: 2          # 2초 넘게 있으면 경보
+    clear_s: 3         # 3초 동안 없으면 해제

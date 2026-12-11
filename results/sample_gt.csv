@@ -1,0 +1,47 @@
+t,dir,note
+16.5,away,white sedan
+34.4,away,silver sedan
+37.6,away,dark sedan
+76.3,approach,white small car
+93.3,approach,white sedan
+102.4,approach,dark sedan
+131.5,approach,white sedan
+139.2,approach,silver SUV
+151.1,away,silver car
+176.5,approach,silver sedan
+198.5,approach,white SUV
+205.6,approach,silver SUV
+237.1,away,white sedan
+242.3,approach,SUV with roof box
+257.6,approach,white sedan
+263.6,approach,silver minivan
+265.5,approach,white SUV
+270.3,approach,gray hatchback
+272.4,approach,white BMW
+292.2,approach,white truck
+297.3,approach,dark sedan
+303.1,approach,white SUV
+306.5,approach,dark sedan
+309.8,approach,motorcycle [15m 시각은 화면으로 확인]
+338.7,approach,white SUV
+341.3,approach,white SUV
+358.2,away,white boxy car
+361.5,away,white Volvo SUV
+363.0,approach,white SUV (overlaps with away sedan)
+364.8,away,dark sedan
+366.8,away,white sedan (overlaps with approaching SUV)
+422.2,away,white SUV (dusk)
+425.4,away,dark sedan (dusk)
+455.8,away,dark sedan (dusk)
+476.9,approach,gray SUV (dusk)
+480.1,away,dark sedan (dusk)
+502.7,approach,dark SUV (dusk)
+540.7,approach,dark sedan (night)
+551.2,approach,white sedan (night)
+559.0,approach,white sedan (night)
+585.0,approach,dark SUV (night)
+606.6,approach,white SUV (night)
+634.8,approach,white car - waited 12s at crosswalk (night)
+650.6,approach,dark car (night) - 앞차에 가려 있다가 15m 선 지난 뒤에야 보임 [화면으로 확인]
+652.8,approach,dark car (night)
+680.2,approach,car (night) [15m 시각은 화면으로 확인]

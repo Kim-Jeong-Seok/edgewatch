@@ -1,0 +1,11 @@
+t,dir,note
+9.0,ignore,black car parks across the line (ambiguous - not scored) (sample.mp4 의 210초~ 구간에서 변환)
+24.7,away,white sedan (sample.mp4 의 210초~ 구간에서 변환)
+34.4,approach,SUV with roof box (sample.mp4 의 210초~ 구간에서 변환)
+50.9,approach,white sedan (sample.mp4 의 210초~ 구간에서 변환)
+55.9,approach,silver minivan (sample.mp4 의 210초~ 구간에서 변환)
+57.6,approach,white SUV (sample.mp4 의 210초~ 구간에서 변환)
+62.2,approach,gray hatchback (sample.mp4 의 210초~ 구간에서 변환)
+64.0,approach,white BMW (sample.mp4 의 210초~ 구간에서 변환)
+84.4,approach,white truck (sample.mp4 의 210초~ 구간에서 변환)
+89.4,approach,dark sedan (sample.mp4 의 210초~ 구간에서 변환)
