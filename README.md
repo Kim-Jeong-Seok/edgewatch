@@ -49,32 +49,8 @@
 
 ## 구조
 
-```mermaid
-flowchart LR
-    SRC["영상 소스<br/>파일 · USB 카메라 · ITS CCTV"] --> W
+<p align="center"><img src="docs/images/architecture.png" width="900" alt="구조도: 영상 소스 → worker → 전처리 → YOLO11n → ByteTrack → 팩 분석기 → SQLite · Flask → 브라우저"></p>
 
-    subgraph runtime["runtime — 처리 스레드"]
-        W["worker<br/>프레임 루프 · 오류 시 재시작"]
-    end
-
-    subgraph engine["engine — 영상 → 물체 위치"]
-        PP["preprocess<br/>WB · 대비"] --> DET["YOLO11n NCNN<br/>도로 구역 crop 추론"]
-        DET --> TRK["ByteTrack<br/>+ 사이 프레임 예측"]
-    end
-
-    subgraph pack["pack.yaml — 용도"]
-        AN["분석기<br/>line_count / zone_alert / 직접 작성"]
-    end
-
-    W --> PP
-    TRK --> AN
-    AN --> DB[("SQLite WAL<br/>누적 카운트")]
-    AN --> WEB["Flask<br/>API · MJPEG"]
-    WEB --> UI["브라우저 GUI<br/>보정 · 구역 · 통계"]
-```
-
-계층은 한 방향으로만 의존합니다: `web`·`runtime` → `core`·`engine`·`storage`.
-`engine` 은 "무엇을 세는지" 모르고, 세는 규칙은 `core` 의 분석기가, 어떤 분석기를 쓸지는 팩이 정합니다.
 폴더별 설명·이름 규칙·평가 방법은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 에 있습니다.
 
 ## 기술적 선택과 이유
