@@ -1,4 +1,23 @@
-# EdgeWatch — 라즈베리파이 한 대로 도로 교통량 세기
+<h1 align="center">EdgeWatch</h1>
+
+<p align="center">
+  <b>라즈베리파이 한 대로 도로 교통량 세기</b><br>
+  GPU 없이 CPU 만으로 차를 감지·추적해 방향별로 세는 엣지 AI 웹 애플리케이션
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/F1_score-96.6%25-2ea44f?style=flat-square" alt="F1 96.6%"> <img src="https://img.shields.io/badge/inference-78%20ms%2Fframe-1f6feb?style=flat-square" alt="inference 78 ms per frame"> <img src="https://img.shields.io/badge/realtime-15%20fps-1f6feb?style=flat-square" alt="realtime 15 fps"> <img src="https://img.shields.io/badge/GPU-none%20%C2%B7%20CPU%20only-6e7781?style=flat-square" alt="no GPU, CPU only">
+</p>
+
+<div align="center">
+
+<table>
+  <tr><td align="right"><b>AI · 비전</b></td><td><img src="https://img.shields.io/badge/YOLO11n-111F68?style=for-the-badge&logo=ultralytics&logoColor=white" alt="YOLO11n"> <img src="https://img.shields.io/badge/NCNN-0052D9?style=for-the-badge" alt="NCNN"> <img src="https://img.shields.io/badge/OpenCV-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white" alt="OpenCV"> <img src="https://img.shields.io/badge/NumPy-013243?style=for-the-badge&logo=numpy&logoColor=white" alt="NumPy"> <img src="https://img.shields.io/badge/ByteTrack-6706CE?style=for-the-badge&logo=roboflow&logoColor=white" alt="ByteTrack"></td></tr>
+  <tr><td align="right"><b>백엔드 · 웹</b></td><td><img src="https://img.shields.io/badge/Python%203.13-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.13"> <img src="https://img.shields.io/badge/Flask-000000?style=for-the-badge&logo=flask&logoColor=white" alt="Flask"> <img src="https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite"> <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black" alt="JavaScript"> <img src="https://img.shields.io/badge/HTML5-E34F26?style=for-the-badge&logo=html5&logoColor=white" alt="HTML5"></td></tr>
+  <tr><td align="right"><b>하드웨어 · 운영</b></td><td><img src="https://img.shields.io/badge/Raspberry%20Pi%204-A22846?style=for-the-badge&logo=raspberrypi&logoColor=white" alt="Raspberry Pi 4"> <img src="https://img.shields.io/badge/Raspberry%20Pi%20OS-Debian%2013-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Raspberry Pi OS Debian 13"> <img src="https://img.shields.io/badge/systemd-30D475?style=for-the-badge&logo=linux&logoColor=white" alt="systemd"></td></tr>
+</table>
+
+</div>
 
 카메라·CCTV 영상에서 차를 찾아(YOLO11n) 따라가며(ByteTrack), 도로 위 **카운트 선을 지나는 차를 방향별로 세고**
 속도·차종·색·정차/주차 여부를 기록합니다. 설정과 결과 확인은 모두 브라우저에서 합니다.
@@ -257,5 +276,3 @@ tools/              모델 변환, 평가, 정답 비교
 
 - 의존 방향은 한쪽으로만: `web`·`runtime` → `core`·`engine`·`storage`.
 - 폴더별 자세한 설명·이름 규칙은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-
-**기술 스택**: Python 3.13 · Ultralytics YOLO11 · NCNN · OpenCV · Supervision (ByteTrack) · NumPy · Flask · SQLite · systemd
